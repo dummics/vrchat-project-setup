@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version, for example 0.4.0-alpha.1 or 0.4.0-alpha.1+build.123
+        description: Version, for example 0.5.0 or 0.5.0-rc.1
         required: true
         type: string
       publish:
@@ -69,12 +69,8 @@ jobs:
           $version = if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') { $env:REQUESTED_VERSION } else { $sourceVersion }
           . ./scripts/ReleaseVersion.ps1
           $release = Get-ReleaseVersion $version
-          $react = $release.Core -ge [version]'0.4.0'
-          if ($sourceVersion -ne $release.Base -and -not ($react -and $env:VERIFY_ONLY -eq 'true')) {
+          if ($sourceVersion -ne $release.Base) {
             throw 'The base release version must match Directory.Build.props. Use scripts/Release.ps1.'
-          }
-          if ($release.Build -and (-not $react -or $env:GITHUB_EVENT_NAME -ne 'workflow_dispatch')) {
-            throw 'Numbered React builds require a workflow dispatch.'
           }
           if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:VERIFY_ONLY -ne 'true' -and $env:GITHUB_REF -ne 'refs/heads/main') {
             throw 'Create releases from main.'
@@ -91,13 +87,6 @@ jobs:
           }
           "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
           "RELEASE_ASSET_ID=$((Get-ReleaseVersion $version).AssetId)" >> $env:GITHUB_ENV
-          "REACT_DESKTOP=$($react.ToString().ToLowerInvariant())" >> $env:GITHUB_ENV
-      - uses: actions/setup-node@v4
-        if: env.REACT_DESKTOP == 'true'
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: src/VrcSetup.ReactDesktop/ui/package-lock.json
       - name: Fixture tests
         shell: pwsh
         run: dotnet test tests/VrcSetup.Core.Tests/VrcSetup.Core.Tests.csproj -c Release -p:Platform=x64 --nologo
@@ -117,7 +106,7 @@ jobs:
             $candidates = foreach ($release in $releases) {
               if ($release.draft) { continue }
               try { $key = Get-ReleaseVersion $release.tag_name } catch { continue }
-              if ($key.Build -or $key.Core -ge [version]'0.4.0') { continue }
+              if ($key.Core -eq [version]'0.4.0' -and $release.prerelease) { continue }
               if ((Compare-ReleaseVersion $key.Text $env:RELEASE_VERSION) -ge 0) { continue }
               if (-not ($release.assets | Where-Object name -eq "VrcSetup-$($key.Text)-win-x64.zip")) { continue }
               if (-not ($release.assets | Where-Object name -eq 'SHA256SUMS.txt')) { continue }
@@ -137,12 +126,7 @@ jobs:
                 if ($expected.Count -ne 1 -or (Get-FileHash $baseArchive).Hash -ne $expected[0]) { throw 'Previous archive checksum failed.' }
               }
             }
-          if ($env:REACT_DESKTOP -eq 'true') {
-            if (-not $baseArchive) { throw 'React upgrade verification requires a complete WinUI release.' }
-            ./scripts/Publish-Windows.ps1 -Version $env:RELEASE_VERSION -OutputDirectory release -ReactCandidate
-          } else {
-            ./scripts/Publish-Windows.ps1 -Version $env:RELEASE_VERSION -OutputDirectory release
-          }
+          ./scripts/Publish-Windows.ps1 -Version $env:RELEASE_VERSION -OutputDirectory release
           if ($baseArchive) { "UPDATE_BASE_ARCHIVE=$baseArchive" >> $env:GITHUB_ENV }
       - name: Verify package sources on a fresh Windows profile
         shell: pwsh
@@ -164,53 +148,7 @@ jobs:
           $env:PATH = "$toolPath;$env:PATH"
           dotnet run --project tests/VrcSetup.E2E/VrcSetup.E2E.csproj -c Release --property:Platform=x64 -- --verify-hosted-vcc (Join-Path $env:RUNNER_TEMP 'vcc-fixture')
           if ($LASTEXITCODE -ne 0) { throw 'Hosted VCC registration verification failed.' }
-          if ($env:REACT_DESKTOP -eq 'true') {
-            $fixture = Join-Path $env:RUNNER_TEMP 'react-vcc'
-            $install = Join-Path $fixture 'install'
-            $env:VRCSETUP_HOME = Join-Path $fixture 'home'
-            $env:VRCSETUP_SKIP_PATH_UPDATE = '1'
-            $env:VRCSETUP_START_MENU_ROOT = Join-Path $fixture 'start-menu'
-            $env:VRCSETUP_DESKTOP_ROOT = Join-Path $fixture 'desktop'
-            New-Item -ItemType Directory -Path $env:VRCSETUP_HOME | Out-Null
-            @{ UnityProjectsRoot = (Join-Path $fixture 'projects'); Language = 'it'; AutoHideCompletedImports = $false } |
-              ConvertTo-Json | Set-Content -LiteralPath (Join-Path $env:VRCSETUP_HOME 'config.json')
-            Set-Content -LiteralPath (Join-Path $fixture '.react-profile-fixture') 'Disposable hosted registration verification.'
-            $payload = Join-Path $pwd "release/VrcSetup-$env:RELEASE_ASSET_ID-win-x64"
-            & (Join-Path $payload 'app/cli/vrcsetup.exe') install --root $install
-            if ($LASTEXITCODE -ne 0) { throw 'Could not install the React VCC fixture.' }
-            $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $install 'app/desktop/VrcSetup.Desktop.exe'))
-            $start.UseShellExecute = $false
-            $start.CreateNoWindow = $true
-            $start.ArgumentList.Add('--verify-hosted-vcc')
-            $start.ArgumentList.Add($fixture)
-            $process = [Diagnostics.Process]::Start($start)
-            if (-not $process.WaitForExit(180000)) { $process.Kill($true); throw 'React VCC verification timed out.' }
-            $failure = Join-Path $fixture 'failure.txt'
-            if (Test-Path $failure) { Get-Content $failure -TotalCount 40 }
-            if ($process.ExitCode -ne 0 -or -not (Test-Path (Join-Path $fixture 'react-vcc-registration.json'))) { throw 'React VCC verification failed.' }
-          }
-      - name: Verify native file and folder dialogs on hosted profile
-        if: env.REACT_DESKTOP == 'true'
-        shell: pwsh
-        run: |
-          $fixture = Join-Path $env:RUNNER_TEMP 'react-vcc'
-          $env:VRCSETUP_HOME = Join-Path $fixture 'home'
-          $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $fixture 'install/app/desktop/VrcSetup.Desktop.exe'))
-          $start.UseShellExecute = $false
-          $start.CreateNoWindow = $true
-          $start.ArgumentList.Add('--verify-hosted-native-picker')
-          $start.ArgumentList.Add($fixture)
-          $process = [Diagnostics.Process]::Start($start)
-          $exited = $process.WaitForExit(120000)
-          if (-not $exited) { $process.Kill($true) }
-          $progress = Join-Path $fixture 'picker-progress.txt'
-          if (Test-Path $progress) { Get-Content $progress -Tail 30 }
-          $failure = Join-Path $fixture 'failure.txt'
-          if (Test-Path $failure) { Get-Content $failure -TotalCount 40 }
-          if (-not $exited) { throw 'Native picker verification timed out.' }
-          if ($process.ExitCode -ne 0 -or -not (Test-Path (Join-Path $fixture 'react-native-picker.json'))) { throw 'Native picker verification failed.' }
       - name: Native UI smoke verification
-        if: env.REACT_DESKTOP != 'true'
         shell: pwsh
         run: |
           $exe = Join-Path $pwd "release/VrcSetup-$env:RELEASE_VERSION-win-x64/app/desktop/VrcSetup.Desktop.exe"
@@ -228,7 +166,6 @@ jobs:
           $result = Get-Content (Join-Path $artifacts 'ui-smoke.json') -Raw | ConvertFrom-Json
           if ($process.ExitCode -ne 0 -or -not $result.Passed) { throw 'Native UI verification failed.' }
       - name: Verify Italian import layout without Unity configured
-        if: env.REACT_DESKTOP != 'true'
         shell: pwsh
         run: |
           $exe = Join-Path $pwd "release/VrcSetup-$env:RELEASE_VERSION-win-x64/app/desktop/VrcSetup.Desktop.exe"
@@ -243,7 +180,6 @@ jobs:
           $result = Get-Content (Join-Path $artifacts 'localization.json') -Raw | ConvertFrom-Json
           if ($process.ExitCode -ne 0 -or -not $result.Passed -or $result.Language -ne 'it') { throw 'Italian import verification failed.' }
       - name: Verify appearance across restart
-        if: env.REACT_DESKTOP != 'true'
         shell: pwsh
         run: |
           $exe = Join-Path $pwd "release/VrcSetup-$env:RELEASE_VERSION-win-x64/app/desktop/VrcSetup.Desktop.exe"
@@ -262,37 +198,6 @@ jobs:
             $ids += $result.ProcessId
           }
           if ($ids[0] -eq $ids[1]) { throw 'Appearance verification did not use a new process.' }
-      - name: Verify packaged React UI
-        if: env.REACT_DESKTOP == 'true'
-        shell: pwsh
-        run: |
-          $exe = Join-Path $pwd "release/VrcSetup-$env:RELEASE_ASSET_ID-win-x64/app/desktop/VrcSetup.Desktop.exe"
-          $artifacts = Join-Path $env:RUNNER_TEMP 'vrcsetup-ui'
-          $start = [Diagnostics.ProcessStartInfo]::new($exe)
-          $start.UseShellExecute = $false
-          $start.CreateNoWindow = $true
-          $start.ArgumentList.Add('--smoke')
-          $start.ArgumentList.Add($artifacts)
-          $process = [Diagnostics.Process]::Start($start)
-          if (-not $process.WaitForExit(180000)) { $process.Kill($true); throw 'React UI verification timed out.' }
-          $failure = Join-Path $artifacts 'failure.txt'
-          if (Test-Path $failure) { Get-Content $failure -TotalCount 40 }
-          if ($process.ExitCode -ne 0 -or -not (Test-Path (Join-Path $artifacts 'result.json'))) { throw 'React UI verification failed.' }
-          $packageCases = @(
-            @{ Command = '--verify-batch-package-conflict'; Name = 'vrcsetup-react-batch'; Report = 'batch-packages.json' },
-            @{ Command = '--verify-package-cancellation'; Name = 'vrcsetup-react-cancel'; Report = 'package-cancellation.json' }
-          )
-          foreach ($case in $packageCases) {
-            $folder = Join-Path $env:RUNNER_TEMP $case.Name
-            $start.ArgumentList.Clear()
-            $start.ArgumentList.Add($case.Command)
-            $start.ArgumentList.Add($folder)
-            $process = [Diagnostics.Process]::Start($start)
-            if (-not $process.WaitForExit(180000)) { $process.Kill($true); throw "React verification timed out: $($case.Command)" }
-            $failure = Join-Path $folder 'failure.txt'
-            if (Test-Path $failure) { Get-Content $failure -TotalCount 40 }
-            if ($process.ExitCode -ne 0 -or -not (Test-Path (Join-Path $folder $case.Report))) { throw "React verification failed: $($case.Command)" }
-          }
       - name: Build timing summary
         if: always()
         shell: pwsh
@@ -328,7 +233,7 @@ jobs:
       - name: Verify install, repair and shortcut migration
         shell: pwsh
         run: |
-          ./tests/Run-InstallerTests.ps1 -Installer (Join-Path $pwd "release/Install-VrcSetup-$env:RELEASE_ASSET_ID-win-x64.exe") -TestRoot (Join-Path $env:RUNNER_TEMP 'installer-lifecycle') -ComponentsDirectory (Join-Path $pwd release) -React:($env:REACT_DESKTOP -eq 'true')
+          ./tests/Run-InstallerTests.ps1 -Installer (Join-Path $pwd "release/Install-VrcSetup-$env:RELEASE_ASSET_ID-win-x64.exe") -TestRoot (Join-Path $env:RUNNER_TEMP 'installer-lifecycle') -ComponentsDirectory (Join-Path $pwd release)
       - name: Verify manual completion and version warnings
         shell: pwsh
         run: |
@@ -349,7 +254,6 @@ jobs:
         shell: pwsh
         run: |
           $desktop = @{}
-          if ($env:REACT_DESKTOP -eq 'true') { $desktop.DesktopPayload = Join-Path $pwd "release/VrcSetup-$env:RELEASE_ASSET_ID-win-x64" }
           ./tests/Test-HostedSetup.ps1 -Installer (Join-Path $pwd 'release/installer-build/VrcSetupInstaller.exe') -TestRoot (Join-Path $env:RUNNER_TEMP 'hosted-setup') -Version $env:RELEASE_VERSION @desktop
       - name: Verify unified installer update and restart
         if: env.UPDATE_BASE_ARCHIVE != ''
@@ -360,25 +264,7 @@ jobs:
           $full = Join-Path $pwd "release/Install-VrcSetup-$env:RELEASE_ASSET_ID-win-x64.exe"
           # The legacy UI fixture responds only on the ordinary feed. Exercise
           # cross-framework setup directly, including the new app's first launch.
-          $react = $env:REACT_DESKTOP -eq 'true'
-          ./scripts/Test-ApplicationUpdate.ps1 -BasePayload $basis -UpdateInstaller $full -OutputDirectory (Join-Path $env:RUNNER_TEMP 'update-full') -ComponentsDirectory (Join-Path $pwd release) -ReactTarget:$react -DirectInstaller:$react
-      - name: Verify return from React alpha to WinUI 0.3.8
-        if: env.RELEASE_VERSION == '0.3.8'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $download = Join-Path $env:RUNNER_TEMP 'react-rollback-base'
-          $name = 'VrcSetup-0.4.0-alpha.4-win-x64.zip'
-          gh release download v0.4.0-alpha.4 --repo dummics/vrchat-project-setup --pattern $name --pattern SHA256SUMS.txt --dir $download
-          if ($LASTEXITCODE -ne 0) { throw 'Could not download the transition alpha.' }
-          $archive = Join-Path $download $name
-          $expected = @(Get-Content (Join-Path $download 'SHA256SUMS.txt') | Where-Object { $_.Trim().EndsWith('  ' + $name) } | ForEach-Object { ($_ -split '\s+')[0] })
-          if ($expected.Count -ne 1 -or (Get-FileHash -LiteralPath $archive).Hash -ne $expected[0]) { throw 'Transition alpha archive checksum failed.' }
-          $payload = Join-Path $download 'payload'
-          Expand-Archive -LiteralPath $archive -DestinationPath $payload
-          $installer = Join-Path $pwd 'release/Install-VrcSetup-0.3.8-win-x64.exe'
-          ./scripts/Test-ApplicationUpdate.ps1 -Rollback -BasePayload $payload -UpdateInstaller $installer -OutputDirectory (Join-Path $env:RUNNER_TEMP 'rollback-to-winui') -ComponentsDirectory (Join-Path $pwd release)
+          ./scripts/Test-ApplicationUpdate.ps1 -BasePayload $basis -UpdateInstaller $full -OutputDirectory (Join-Path $env:RUNNER_TEMP 'update-full') -ComponentsDirectory (Join-Path $pwd release)
       - name: Preserve upgrade evidence
         if: always() && env.UPDATE_BASE_ARCHIVE != ''
         uses: actions/upload-artifact@v4

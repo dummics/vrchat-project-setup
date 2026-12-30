@@ -1,4 +1,11 @@
-# React desktop 0.4.0
+# Archived React desktop experiment
+
+The 0.5.0 line uses the WinUI desktop. The React source and its build scripts
+are available in Git at `cf2428b` and in the published
+`v0.4.0-alpha.1` through `v0.4.0-alpha.4` history. The commands below
+describe the experiment and are intended for those historical revisions.
+
+## React desktop 0.4.0
 
 ## Private Import candidate
 

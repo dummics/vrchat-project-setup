@@ -113,7 +113,7 @@ projects. Rollback turns off the experimental channel and clears any prepared
 update. The build being replaced is held back from automatic reinstallation.
 Manual update checks can still reinstall a newer stable version.
 
-WinUI resumes on the 0.3 stable series. The React 0.4.0 alpha tags and their
+The 0.5.0 line uses the WinUI desktop. The React 0.4.0 alpha tags and their
 installers remain in GitHub history, and the stable WinUI updater checks stable
 and optionally beta releases. To resume the stable series after an alpha, use
 `./scripts/Release.ps1 -Version 0.3.8 -ResumeStableSeries -Publish`.
