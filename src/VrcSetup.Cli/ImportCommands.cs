@@ -39,7 +39,7 @@ internal static class ImportCommands
             foreach (var file in files)
             {
                 var platform = command.Value("buildtarget") ?? ProjectRules.SuggestBuildTarget(file);
-                var plan = await app.PlanCreationAsync(file, config, preset: command.Value("preset"), buildTarget: platform, publishingPlatforms: [platform], cancellationToken: token);
+                var plan = await app.PlanCreationAsync(file, config, preset: Program.PlannerPreset(command.Value("preset")), buildTarget: platform, publishingPlatforms: [platform], cancellationToken: token);
                 plans.AddRange(plan.Projects);
             }
             if (plans.Select(x => x.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() != plans.Count) throw new ArgumentException("Import destinations must be distinct. Use Create to choose individual names.");

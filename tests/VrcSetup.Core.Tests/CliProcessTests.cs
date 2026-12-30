@@ -17,10 +17,17 @@ public sealed class CliProcessTests : IDisposable
     {
         var result = await Run(); Assert.Equal(0, result.ExitCode); Assert.Contains("vrcsetup projects", result.StdOut);
     }
-    [Fact] public async Task JsonPresetsEmptyResultIsAnArray()
+    [Fact] public async Task JsonPresetsIncludeTheDefaultAndAllowListingItsPackages()
     {
         var result = await Run("presets", "list", "-Json");
-        Assert.Equal(0, result.ExitCode); using var json = JsonDocument.Parse(result.StdOut); Assert.Equal(JsonValueKind.Array, json.RootElement.ValueKind); Assert.Equal(0, json.RootElement.GetArrayLength());
+        Assert.Equal(0, result.ExitCode); using var json = JsonDocument.Parse(result.StdOut); Assert.Equal(JsonValueKind.Array, json.RootElement.ValueKind); var preset = Assert.Single(json.RootElement.EnumerateArray());
+        Assert.True(preset.GetProperty("IsDefault").GetBoolean());
+        var name = preset.GetProperty("Name").GetString()!;
+        var packages = await Run("packages", "list", "--preset", name, "--json");
+        Assert.Equal(0, packages.ExitCode);
+        using var rows = JsonDocument.Parse(packages.StdOut);
+        Assert.Equal(preset.GetProperty("Packages").EnumerateObject().Count(), rows.RootElement.GetArrayLength());
+        Assert.Contains(rows.RootElement.EnumerateArray(), row => row.GetProperty("Package").GetString() == ProjectRules.BaseSdk);
     }
     [Fact] public async Task InvalidOptionFailsWithReadableStderr()
     {

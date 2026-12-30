@@ -86,12 +86,25 @@ public static class Program
                     var versions = await app.Catalog.GetVersionsAsync(command.Required(2, "Package ID"), cancellationToken);
                     PrintData(versions, command.Has("json")); return versions.Length == 0 ? 2 : 0;
                 }
+                if (action == "list" && command.Value("preset") is { } presetName)
+                {
+                    if (command.Positionals.Count() != 2) throw new ArgumentException("Choose a project path or --preset for packages list.");
+                    PrintData(ResolvePreset(config, presetName).Select(x => new { Package = x.Key, Version = x.Value }).ToArray(), command.Has("json"));
+                    return 0;
+                }
                 var project = ProjectRules.NormalizePath(command.Required(2, "Project path"));
                 if (action == "list")
                 {
                     var snapshot = await app.Projects.ReadAsync(project, cancellationToken);
                     if (snapshot.Status == "Invalid VPM manifest") throw new IOException("Project VPM manifest is invalid.");
-                    PrintData(snapshot.Packages.Select(x => new { Package = x.Key, Version = x.Value }).ToArray(), command.Has("json")); return 0;
+                    PrintData(PackagePresence.Ids(snapshot).Select(id => new
+                    {
+                        Package = id,
+                        Version = snapshot.Packages.GetValueOrDefault(id) ?? snapshot.LockedPackages.GetValueOrDefault(id) ?? snapshot.InstalledVersions.GetValueOrDefault(id),
+                        RequestedVersion = snapshot.Policy.GetValueOrDefault(id) ?? snapshot.Packages.GetValueOrDefault(id),
+                        InstalledVersion = snapshot.InstalledVersions.GetValueOrDefault(id),
+                        Direct = snapshot.Packages.ContainsKey(id)
+                    }).ToArray(), command.Has("json")); return 0;
                 }
                 if (action == "reinstall")
                 {
@@ -109,8 +122,10 @@ public static class Program
             case "presets":
             {
                 var action = command.Required(1, "Preset action").ToLowerInvariant();
-                if (action == "list") { PrintData(config.PackagePresets.Select(x => new { Name = x.Key, Packages = x.Value }).ToArray(), command.Has("json")); return 0; }
+                if (action == "list") { PrintData(config.PackagePresets.Where(x => !IsDefaultPreset(x.Key)).Select(x => new { Name = x.Key, Packages = PackagePresence.Selection(x.Value), IsDefault = false })
+                    .Prepend(new { Name = DefaultPreset, Packages = ResolvePreset(config, null), IsDefault = true }).ToArray(), command.Has("json")); return 0; }
                 var name = command.Required(2, "Preset name");
+                if (IsDefaultPreset(name) && action is "save" or "remove") throw new ArgumentException("The default preset is managed in the application settings.");
                 if (action == "remove")
                 {
                     if (!config.PackagePresets.Remove(name)) throw new ArgumentException("Preset not found.");
@@ -127,31 +142,32 @@ public static class Program
                     Console.WriteLine($"Preset saved{(command.DryRun ? " [DRY RUN]" : "")}: {name}"); return 0;
                 }
                 if (action != "apply") throw new ArgumentException("Use presets list, save, remove or apply.");
-                var desired = config.PackagePresets.GetValueOrDefault(name) ?? throw new ArgumentException("Preset not found.");
-                var plan = await app.Planner.PlanBulkAsync([project], desired, config, command.Has("exact"), preset: name, cancellationToken: cancellationToken);
+                var desired = ResolvePreset(config, name);
+                var plan = await app.Planner.PlanBulkAsync([project], desired, config, command.Has("exact"), preset: IsDefaultPreset(name) ? DefaultPreset : name, cancellationToken: cancellationToken);
                 return await ApplyOrPreview(app, plan, command, progress, cancellationToken);
             }
             case "create":
             {
                 var package = command.Required(1, "UnityPackage path");
-                Dictionary<string, string>? choices = null;
+                var requestedPreset = command.Value("preset");
+                Dictionary<string, string>? choices = IsDefaultPreset(requestedPreset) ? ResolvePreset(config, requestedPreset) : null;
                 if (command.All("package").Length > 0)
                 {
-                    var baseSet = command.Value("preset") is { } preset ? config.PackagePresets.GetValueOrDefault(preset) ?? throw new ArgumentException("Preset not found.") : config.VpmPackages;
+                    var baseSet = ResolvePreset(config, requestedPreset);
                     choices = ProjectRules.Merge(baseSet, ParsePackages(command.All("package")));
                 }
                 var platforms = command.All("publishingplatforms");
-                var plan = await app.PlanCreationAsync(package, config, command.Value("name"), command.Value("preset"), choices, command.Value("buildtarget"), platforms.Length > 0 ? platforms : null, command.Value("recipe"), cancellationToken);
+                var plan = await app.PlanCreationAsync(package, config, command.Value("name"), PlannerPreset(requestedPreset), choices, command.Value("buildtarget"), platforms.Length > 0 ? platforms : null, command.Value("recipe"), cancellationToken);
                 return await ApplyOrPreview(app, plan, command, progress, cancellationToken);
             }
             case "setup":
             {
                 var path = ProjectRules.NormalizePath(command.Value("projectpath") ?? command.Required(1, "Project or UnityPackage path"));
                 if (path.EndsWith(".unitypackage", StringComparison.OrdinalIgnoreCase))
-                    return await ApplyOrPreview(app, await app.PlanCreationAsync(path, config, command.Value("name"), command.Value("preset"), cancellationToken: cancellationToken), command, progress, cancellationToken);
+                    return await ApplyOrPreview(app, await app.PlanCreationAsync(path, config, command.Value("name"), PlannerPreset(command.Value("preset")), cancellationToken: cancellationToken), command, progress, cancellationToken);
                 var preset = command.Value("preset");
-                var selected = preset is null ? config.VpmPackages : config.PackagePresets.GetValueOrDefault(preset) ?? throw new ArgumentException("Preset not found.");
-                var plan = await app.Planner.PlanBulkAsync([path], selected, config, command.Has("exact"), preset: preset, extraImports: command.Has("extras") ? app.ExtraImports(config) : command.All("extra"), cancellationToken: cancellationToken);
+                var selected = ResolvePreset(config, preset);
+                var plan = await app.Planner.PlanBulkAsync([path], selected, config, command.Has("exact"), preset: IsDefaultPreset(preset) ? DefaultPreset : preset, extraImports: command.Has("extras") ? app.ExtraImports(config) : command.All("extra"), cancellationToken: cancellationToken);
                 return await ApplyOrPreview(app, plan, command, progress, cancellationToken);
             }
             case "bulk":
@@ -160,7 +176,7 @@ public static class Program
                 if (action != "apply") throw new ArgumentException("Use bulk apply <projects...> -Package <specs...> [-Preset name] [-Exact].");
                 var projects = command.Positionals.Skip(2).ToArray();
                 var preset = command.Value("preset");
-                var selected = preset is null ? ParsePackages(command.All("package")) : config.PackagePresets.GetValueOrDefault(preset) ?? throw new ArgumentException("Preset not found.");
+                var selected = preset is null ? ParsePackages(command.All("package")) : ResolvePreset(config, preset);
                 Dictionary<string, string[]>? targets = null;
                 if (command.Value("targetmap") is { } targetFile) targets = await AtomicFile.ReadJsonAsync<Dictionary<string, string[]>>(targetFile, cancellationToken);
                 var plan = await app.Planner.PlanBulkAsync(projects, selected, config, command.Has("exact"), packageTargets: targets, preset: preset, extraImports: command.Has("extras") ? app.ExtraImports(config) : command.All("extra"), cancellationToken: cancellationToken);
@@ -190,8 +206,8 @@ public static class Program
                 if (action == "remove") { if (!config.CreationRecipes.Remove(name)) throw new ArgumentException("Recipe not found."); }
                 else if (action == "save")
                 {
-                    var preset = command.Value("preset") ?? "";
-                    var packages = preset.Length > 0 ? config.PackagePresets.GetValueOrDefault(preset) ?? throw new ArgumentException("Preset not found.") : config.VpmPackages;
+                    var preset = PlannerPreset(command.Value("preset")) ?? "";
+                    var packages = ResolvePreset(config, preset.Length == 0 ? null : preset);
                     var buildTarget = command.Value("buildtarget") ?? "StandaloneWindows64";
                     var platforms = command.All("publishingplatforms");
                     if (!ProjectRules.BuildTargets.Contains(buildTarget) || platforms.Any(x => !ProjectRules.BuildTargets.Contains(x))) throw new ArgumentException("Unsupported platform.");
@@ -292,6 +308,13 @@ public static class Program
             if (project.NeedsEasyLoginRepository) Console.WriteLine("  Ensure Easy Login repository; back up and migrate recognized legacy assets if present.");
         }
     }
+    internal const string DefaultPreset = "My default packages";
+    internal static bool IsDefaultPreset(string? name) => string.Equals(name, DefaultPreset, StringComparison.OrdinalIgnoreCase);
+    internal static string? PlannerPreset(string? name) => IsDefaultPreset(name) ? null : name;
+    private static Dictionary<string, string> ResolvePreset(AppConfiguration config, string? name) =>
+        PackagePresence.Selection(name is null || IsDefaultPreset(name) ? config.VpmPackages
+            : config.PackagePresets.GetValueOrDefault(name) ?? throw new ArgumentException($"Preset not found: {name}"));
+
     public static void PrintData<T>(T[] data, bool json)
     {
         if (json) Console.WriteLine(JsonSerializer.Serialize(data, JsonDefaults.Options));
@@ -309,6 +332,7 @@ public static class Program
         vrcsetup gui                     Open the Windows app
         vrcsetup projects [-Refresh] [-Sort recent|name] [-Json]
         vrcsetup packages list <project> [-Json]
+        vrcsetup packages list --preset "My default packages" [-Json]
         vrcsetup packages search <words> [-Json]
         vrcsetup packages versions <package> [-Json]
         vrcsetup packages add <project> <package[@version]> [...] [-DryRun]
