@@ -11,7 +11,7 @@ public sealed partial class MainViewModel
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(CreateConfiguredProjectCommand))] public partial bool IsCreatingProject { get; set; }
     partial void OnIsCreatingProjectChanged(bool value) => NotifyApplicationStatus();
     internal Func<OperationPlan, Task>? EnqueueNewProjectForVerification { get; set; }
-    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(CreateConfiguredProjectCommand))] public partial string NewProjectName { get; set; } = "";
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(CreateConfiguredProjectCommand)), NotifyPropertyChangedFor(nameof(NewProjectDestinationPreview))] public partial string NewProjectName { get; set; } = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(NewProjectNameErrorVisibility))] public partial string NewProjectNameError { get; set; } = "";
     public Visibility NewProjectNameErrorVisibility => NewProjectNameError.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     partial void OnNewProjectNameChanged(string value) => NewProjectNameError = value.Length == 0 ? "" : ProjectRules.NameError(value.Trim()) ?? "";

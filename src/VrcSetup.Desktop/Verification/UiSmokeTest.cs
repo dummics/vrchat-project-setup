@@ -71,6 +71,9 @@ public static class UiSmokeTest
         Require(window.AppWindow.Size.Width >= 720 && window.AppWindow.Size.Height >= 580, "Native window enforces a usable minimum size");
         window.AppWindow.Resize(new Windows.Graphics.SizeInt32(1180, 800));
         Require(viewModel.ErrorMessage.Length == 0, "Startup has no hidden errors");
+        Require(viewModel.CurrentPage == "Create", "The normal workspace opens on Import");
+        Require(viewModel.RunningOperations.Count == 0 && viewModel.StatusBarVisibility == Visibility.Collapsed,
+            "The idle shell has no empty operations panel");
         var numericCreationPreview = new VrcSetup_Desktop.ViewModels.UiCreationPackage(new("fixture.package", "latest", true, null), "Fixture");
         numericCreationPreview.SetLatestVersion("1.2.3");
         Require(numericCreationPreview.Version == "Latest" && numericCreationPreview.AvailableVersion == "1.2.3" && numericCreationPreview.Data.Version == "latest", "Numeric package preview preserves floating version policy");
@@ -108,7 +111,7 @@ public static class UiSmokeTest
         await viewModel.ToggleLibraryLayoutCommand.ExecuteAsync(null);
         Require(viewModel.LibraryIsList && (await viewModel.Application.Configuration.LoadAsync()).PackageLibraryView == "list", "List view is available and persisted");
         await viewModel.ToggleLibraryLayoutCommand.ExecuteAsync(null);
-        Require(((Microsoft.UI.Xaml.Controls.Button)page.FindName("ApplicationVersionButton")).Content?.ToString() == viewModel.AppVersion, "Application version is visible in the persistent version menu");
+        Require(((Microsoft.UI.Xaml.Controls.Button)page.FindName("ApplicationVersionButton")).Content?.ToString() == viewModel.AppVersion, "Application version is available to the update control");
         Require(((Microsoft.UI.Xaml.Controls.Button)page.FindName("ApplicationVersionButton")).Command is not null && ((Microsoft.UI.Xaml.Controls.Button)page.FindName("ApplicationVersionButton")).Flyout is null, "Footer update is a direct action without a menu");
         viewModel.IsCheckingUpdate = true;
         Require(((Microsoft.UI.Xaml.Controls.Button)page.FindName("ApplicationVersionButton")).Content?.ToString() == "Checking for updates…", "Manual update checks have visible feedback on the clicked button");
@@ -204,7 +207,7 @@ public static class UiSmokeTest
         var informationMenu = (Microsoft.UI.Xaml.Controls.MenuFlyout)Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase.GetAttachedFlyout(information);
         informationMenu.ShowAt(information); await Task.Delay(100);
         var supportItems = informationMenu.Items.OfType<Microsoft.UI.Xaml.Controls.MenuFlyoutItem>().ToArray();
-        Require(supportItems.Length == 5 && supportItems[0].Text == UiText.Text("Quick guide") && supportItems.Skip(1).All(x => x.Command is not null), "Information offers the guide and bound support commands"); informationMenu.Hide();
+        Require(supportItems.Length == 6 && !supportItems[0].IsEnabled && supportItems[1].Text == UiText.Text("Quick guide") && supportItems.Skip(2).All(x => x.Command is not null), "Information offers the guide and bound support commands"); informationMenu.Hide();
         window.AppWindow.Resize(new(1180, 800)); navigation.IsPaneOpen = true; await Task.Delay(250);
         var informationHeights = new List<double>(); page.ToggleInformation();
         for (var i = 0; i < 6; i++) { await Task.Delay(40); informationHeights.Add(((FrameworkElement)page.FindName("InformationSurface")).ActualHeight); }
@@ -280,7 +283,7 @@ public static class UiSmokeTest
         viewModel.RemovePresetPackageCommand.Execute(optional);
         Require(viewModel.PresetDirty && !viewModel.PresetPackages.Any(x => x.Id == "gogoloco"), "Preset edits are staged in the selected preset");
         await viewModel.SaveEditedPresetCommand.ExecuteAsync(null);
-        Require(viewModel.ApplicationNotice == "Preset saved" && viewModel.ApplicationStatus.Contains("Preset saved"), "Preset save reports concise success in the application footer");
+        Require(viewModel.ApplicationNotice == "Preset saved" && viewModel.HasApplicationNotice, "Preset save reports a transient notice");
         var saved = await viewModel.Application.Configuration.LoadAsync();
         Require(!saved.PackagePresets["Creator PC"].ContainsKey("gogoloco") && saved.VpmPackages.ContainsKey("gogoloco"), "Saving named preset preserves Default");
         Require((await viewModel.Application.Projects.ReadAsync(original.Path)).Fingerprint == original.Fingerprint, "Preset edits do not mutate project files");
@@ -1495,6 +1498,8 @@ await flow.UndoChangesCommand.ExecuteAsync(null);
         var failedEmpty = fixtureJobs[0].Job with { State = "Failed", Source = fixtureJobs[0].Job.Source with { UnityPackagePath = "", EmptyProject = true } };
         Require(new VrcSetup_Desktop.ViewModels.UiImportRow(failedEmpty) is { RecoverVisibility: Visibility.Visible, RetryLabel: "Try again" }, "Failed empty project exposes Try again");
         var failedImport = fixtureJobs[0].Job with { Id = "failed-import", State = "Failed", Plan = fixtureJobs[0].Job.Plan with { CreatedUtc = DateTime.UtcNow.AddMinutes(-5) } };
+        Require(new VrcSetup_Desktop.ViewModels.UiImportRow(failedImport).ProgressVisibility == Visibility.Collapsed,
+            "Failed imports hide progress");
         Require(new UiImportRow(failedImport with { State = "Interrupted" }).Step == "Unexpected interruption"
             && new UiImportRow(failedImport with { State = "Cancelled" }).Step == "Stopped by you"
             && new UiImportRow(failedImport with { State = "Running", Step = "Preflight" }).Step == "Preparing project",
@@ -1565,8 +1570,12 @@ await flow.UndoChangesCommand.ExecuteAsync(null);
         Require(new VrcSetup_Desktop.ViewModels.UiHistoryEntry(failedEmpty with { State = "Running" }).Summary.Length > 0, "Creation history summary works before its report exists");
         Require(new VrcSetup_Desktop.ViewModels.UiHistoryEntry(failedEmpty with { State = "Completed" }).ImportActionsVisibility == Visibility.Collapsed, "Completed empty project has no archive recovery action");
         viewModel.CurrentPage = "Activity";
-        var historyList = Descendants((DependencyObject)page.FindName("ActivityView")).OfType<Microsoft.UI.Xaml.Controls.ListView>().First(x => ReferenceEquals(x.ItemsSource, viewModel.History));
-        var emptyHistory = Descendants((DependencyObject)page.FindName("ActivityView")).OfType<Microsoft.UI.Xaml.Controls.TextBlock>().First(x => x.Text == "No operations yet");
+        var historyList = Descendants((DependencyObject)page.FindName("ActivityView")).OfType<Microsoft.UI.Xaml.Controls.ListView>().First(x => ReferenceEquals(x.ItemsSource, viewModel.VisibleHistory));
+        var emptyHistory = Descendants((DependencyObject)page.FindName("ActivityView")).OfType<Microsoft.UI.Xaml.Controls.TextBlock>().First(x => x.Text == "No matching operations");
+        viewModel.HistorySearch = "no project with this exact name";
+        Require(viewModel.VisibleHistory.Count == 0 && viewModel.VisibleHistoryEmptyVisibility == Visibility.Visible,
+            "An unmatched activity query has a visible empty state");
+        viewModel.HistorySearch = "";
         emptyHistory.Visibility = Visibility.Collapsed;
         historyList.ItemsSource = fixtureJobs.Select(x => new VrcSetup_Desktop.ViewModels.UiHistoryEntry(x.Job)).ToArray();
         foreach (var size in new[] { new Windows.Graphics.SizeInt32(720, 620), new Windows.Graphics.SizeInt32(1180, 800) })
@@ -1574,8 +1583,8 @@ await flow.UndoChangesCommand.ExecuteAsync(null);
             window.AppWindow.Resize(size); await Task.Delay(450); page.UpdateLayout();
             await Render(page, Path.Combine(artifacts, "activity-fixture-" + size.Width + ".png"));
         }
-        historyList.ItemsSource = viewModel.History; viewModel.CurrentPage = "Create";
-        emptyHistory.SetBinding(UIElement.VisibilityProperty, new Microsoft.UI.Xaml.Data.Binding { Path = new PropertyPath(nameof(viewModel.ImportHistoryEmptyVisibility)) });
+        historyList.ItemsSource = viewModel.VisibleHistory; viewModel.CurrentPage = "Create";
+        emptyHistory.SetBinding(UIElement.VisibilityProperty, new Microsoft.UI.Xaml.Data.Binding { Path = new PropertyPath(nameof(viewModel.VisibleHistoryEmptyVisibility)) });
         viewModel.PackageFile = "";
         jobList.ItemsSource = fixtureJobs; jobList.Visibility = Visibility.Visible; jobSection.Visibility = Visibility.Visible;
         foreach (var size in new[] { new Windows.Graphics.SizeInt32(720, 620), new Windows.Graphics.SizeInt32(1180, 800) })

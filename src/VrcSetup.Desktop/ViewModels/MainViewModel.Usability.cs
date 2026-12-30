@@ -50,13 +50,23 @@ public sealed partial class MainViewModel
     public bool IsErrorVisible => ErrorMessage.Length > 0;
     public Visibility DeveloperVisibility => DeveloperMode ? Visibility.Visible : Visibility.Collapsed;
     public string PackageFileLabel => ImportDrafts.Count > 1 ? $"{ImportDrafts.Count} packages selected" : string.IsNullOrWhiteSpace(PackageFile) ? "Drop .unitypackages here" : Path.GetFileName(PackageFile);
-    public string DestinationPreview => string.IsNullOrWhiteSpace(ProjectsRoot) ? "Choose a projects folder in Settings" : Path.Combine(ProjectsRoot, string.IsNullOrWhiteSpace(ProjectName) ? "Project name" : ProjectName);
+    public string DestinationPreview => PreviewProjectDestination(ProjectName);
+    public string NewProjectDestinationPreview => PreviewProjectDestination(NewProjectName);
+
+    private string PreviewProjectDestination(string name) =>
+        string.IsNullOrWhiteSpace(ProjectsRoot)
+            ? UiText.Text("Choose a projects folder in Settings")
+            : Path.Combine(ProjectsRoot, string.IsNullOrWhiteSpace(name) ? UiText.Text("Project name") : name.Trim());
     partial void OnDeveloperModeChanged(bool value) { OnPropertyChanged(nameof(DeveloperVisibility)); }
     partial void OnProjectNameChanged(string value)
     { OnPropertyChanged(nameof(DestinationPreview)); if (!switchingImportDraft && SelectedImportDraft is { } draft) draft.Name = value; }
     partial void OnBuildTargetChanged(string value)
     { if (!switchingImportDraft && SelectedImportDraft is { } draft) draft.Platform = value; }
-    partial void OnProjectsRootChanged(string value) => OnPropertyChanged(nameof(DestinationPreview));
+    partial void OnProjectsRootChanged(string value)
+    {
+        OnPropertyChanged(nameof(DestinationPreview));
+        OnPropertyChanged(nameof(NewProjectDestinationPreview));
+    }
     partial void OnLibraryFilterChanged(string value) { libraryFavoriteSnapshot = null; onlineMatches.Clear(); RefreshLibraryRows(); RenderPreset(); _ = SearchLibraryAsync(value ?? ""); }
     partial void OnFavoritesOnlyChanged(bool value) { libraryFavoriteSnapshot = null; RefreshLibraryRows(); RenderPreset(); }
     partial void OnCurrentPageChanged(string value)
@@ -145,13 +155,17 @@ public sealed partial class MainViewModel
     private void UpdateProjectState()
     {
         EmptyProjectsVisibility = !IsLoadingProjects && Projects.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        EmptyProjectsMessage = ProjectFilter.Length > 0 ? "No projects match your search." : string.IsNullOrWhiteSpace(ProjectsRoot) ? "Choose a projects folder in Settings, or add an existing project." : !Directory.Exists(ProjectsRoot) ? "Projects folder is unavailable: " + ProjectsRoot + ". Reconnect the drive or choose another folder." : "No Unity projects found in " + ProjectsRoot;
+        EmptyProjectsMessage = ProjectStatusFilterIndex > 0 ? "No projects match your filters." : ProjectFilter.Length > 0 ? "No projects match your search." : string.IsNullOrWhiteSpace(ProjectsRoot) ? "Choose a projects folder in Settings, or add an existing project." : !Directory.Exists(ProjectsRoot) ? "Projects folder is unavailable: " + ProjectsRoot + ". Reconnect the drive or choose another folder." : "No Unity projects found in " + ProjectsRoot;
         OnPropertyChanged(nameof(EmptyProjectsActionLabel));
     }
-    public string EmptyProjectsActionLabel => ProjectFilter.Length > 0 ? "Clear search" : "Choose projects folder";
+    public string EmptyProjectsActionLabel => ProjectStatusFilterIndex > 0 ? "Clear filters" : ProjectFilter.Length > 0 ? "Clear search" : "Choose projects folder";
     [RelayCommand] private async Task ResolveEmptyProjects()
     {
-        if (ProjectFilter.Length > 0) ProjectFilter = "";
+        if (ProjectStatusFilterIndex > 0 || ProjectFilter.Length > 0)
+        {
+            ProjectStatusFilterIndex = 0;
+            ProjectFilter = "";
+        }
         else await PickProjectsRootCommand.ExecuteAsync(null);
     }
     [RelayCommand] private void DismissError() => ErrorMessage = "";

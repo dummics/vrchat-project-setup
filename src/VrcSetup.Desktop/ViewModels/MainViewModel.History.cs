@@ -14,6 +14,31 @@ public sealed partial class MainViewModel
     public ObservableCollection<UiHistoryEntry> History { get; } = [];
     public Visibility HistoryEmptyVisibility => History.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     private OperationReport[] savedOperations = [];
+
+    public ObservableCollection<UiHistoryEntry> VisibleHistory { get; } = [];
+    [ObservableProperty] public partial string HistorySearch { get; set; } = "";
+    [ObservableProperty] public partial int HistoryFilterIndex { get; set; }
+    partial void OnHistorySearchChanged(string value) => RefreshVisibleHistory();
+    partial void OnHistoryFilterIndexChanged(int value) => RefreshVisibleHistory();
+
+    public Visibility VisibleHistoryEmptyVisibility => VisibleHistory.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    private void RefreshVisibleHistory()
+    {
+        var query = HistorySearch.Trim();
+        var desired = History.Where(row =>
+            (HistoryFilterIndex switch
+            {
+                1 => row.IsImport,
+                2 => !row.IsImport,
+                3 => row.State is "Failed" or "Interrupted" or "Partially applied" or "Not applied"
+                    or "Cancellation needs finishing" or "Script errors in Unity" or "Completed with a notice",
+                _ => true
+            }) && (query.Length == 0 || row.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || row.Paths.Contains(query, StringComparison.OrdinalIgnoreCase))).ToArray();
+        if (!VisibleHistory.SequenceEqual(desired)) Replace(VisibleHistory, desired);
+        OnPropertyChanged(nameof(VisibleHistoryEmptyVisibility));
+    }
     private bool loadingHistory;
     public Visibility ImportHistoryEmptyVisibility => ImportHistory.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility OperationHistoryEmptyVisibility => OperationHistory.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -45,6 +70,7 @@ public sealed partial class MainViewModel
         Reconcile(ImportHistory, imported.OrderByDescending(x => x.Timestamp).ToArray());
         Reconcile(OperationHistory, jobRows.Where(x => !x.IsImport).Concat(others.Where(x => !x.IsImport)).OrderByDescending(x => x.Timestamp).ToArray());
         Reconcile(History, ImportHistory.Concat(OperationHistory).OrderByDescending(x => x.Timestamp).ToArray());
+        RefreshVisibleHistory();
         OnPropertyChanged(nameof(HistoryEmptyVisibility));
         OnPropertyChanged(nameof(ImportHistoryEmptyVisibility)); OnPropertyChanged(nameof(OperationHistoryEmptyVisibility)); OnPropertyChanged(nameof(HistoryErrorsVisibility));
         static void Reconcile(ObservableCollection<UiHistoryEntry> rows, UiHistoryEntry[] desired)

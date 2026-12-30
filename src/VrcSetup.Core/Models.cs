@@ -67,6 +67,7 @@ public sealed class AppConfiguration
     public string LastProjectName { get; set; } = "";
     public string LastUnityPackagePath { get; set; } = "";
     public string ProjectLibrarySort { get; set; } = "recent";
+    public List<string> PinnedProjects { get; set; } = [];
     public string Theme { get; set; } = "Dark";
     public string ColorPalette { get; set; } = "Orange";
     public string CanvasColor { get; set; } = "#181A1D";
@@ -76,7 +77,7 @@ public sealed class AppConfiguration
     public string Language { get; set; } = "system";
     public string PackageLibraryView { get; set; } = "grid";
     public bool ManualImportPath { get; set; }
-    public bool AutoHideCompletedImports { get; set; }
+    public bool AutoHideCompletedImports { get; set; } = true;
     public int MaxParallelImports { get; set; } = 0;
     public bool CheckUpdatesOnStartup { get; set; } = true;
     public bool AutomaticUpdates { get; set; } = true;

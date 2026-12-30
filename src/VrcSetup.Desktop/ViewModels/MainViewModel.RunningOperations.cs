@@ -30,7 +30,6 @@ public sealed partial class MainViewModel
         if (IsPreparingImport) rows.Add(new(UiText.Text("Preparing"), ProjectName, ""));
         if (IsInspectingPackage) rows.Add(new(UiText.Text("Checking packages…"), "", ""));
         if (IsSearchingPackages) rows.Add(new(UiText.Text("Searching packages…"), "", ""));
-        if (rows.Count == 0) rows.Add(new(UiText.Text("No operations in progress"), "", ""));
         // Update in place: queue timers must not rebuild/flicker the open flyout.
         while (RunningOperations.Count > rows.Count) RunningOperations.RemoveAt(RunningOperations.Count - 1);
         for (var i = 0; i < rows.Count; i++)

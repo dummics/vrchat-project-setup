@@ -50,8 +50,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<string> Recipes { get; } = [];
     public ObservableCollection<UiActivityEntry> Activity { get; } = [];
     public ObservableCollection<ProjectSnapshot> SelectedProjects { get; } = [];
-    [ObservableProperty] public partial string CurrentPage { get; set; } = "Projects";
+    [ObservableProperty] public partial string CurrentPage { get; set; } = "Create";
     [ObservableProperty] public partial string ProjectFilter { get; set; } = "";
+    [ObservableProperty] public partial int ProjectStatusFilterIndex { get; set; }
     [ObservableProperty] public partial string PackageFilter { get; set; } = "";
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(CreateProjectCommand))] public partial string PackageFile { get; set; } = "";
     [ObservableProperty] public partial string ProjectName { get; set; } = "";
@@ -138,6 +139,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Replace(Registry, known); RefreshLibraryRows(); RefreshCreationPackages();
     }
     partial void OnProjectFilterChanged(string value) => FilterProjects();
+    partial void OnProjectStatusFilterIndexChanged(int value) => FilterProjects();
     partial void OnPackageFilterChanged(string value) { RenderWorkspace(); if (CurrentPage == "Workspace") LibraryFilter = value; }
     partial void OnPackageFileChanged(string value)
     {
@@ -177,11 +179,52 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         BuildTarget = recipe.BuildTarget; PublishWindows = recipe.PublishingPlatforms.Contains("StandaloneWindows64"); PublishAndroid = recipe.PublishingPlatforms.Contains("Android"); PublishIos = recipe.PublishingPlatforms.Contains("iOS");
         RefreshCreationPackages();
     }
+    public bool IsProjectPinned(ProjectSnapshot project) =>
+        config.PinnedProjects.Contains(ProjectRules.NormalizePath(project.Path), StringComparer.OrdinalIgnoreCase);
+
+    public Task ToggleProjectPinAsync(ProjectSnapshot project) => Guard(async () =>
+    {
+        if (IsProjectPinned(project))
+            config.PinnedProjects.RemoveAll(path => path.Equals(ProjectRules.NormalizePath(project.Path), StringComparison.OrdinalIgnoreCase));
+        else
+            config.PinnedProjects.Add(ProjectRules.NormalizePath(project.Path));
+        await PersistConfigurationAsync();
+        FilterProjects();
+    });
+
+    public void NotifyProjectPathCopied() => ShowSavedFeedback("Project path copied");
+
     private void FilterProjects()
     {
-        var visible = allProjects.Where(x => (x.Name + " " + x.Kind + " " + x.UnityVersion).Contains(ProjectFilter, StringComparison.OrdinalIgnoreCase))
+        var visible = allProjects.Where(x => (x.Name + " " + x.Path + " " + x.Kind + " " + x.UnityVersion).Contains(ProjectFilter, StringComparison.OrdinalIgnoreCase))
             .Select(x => x with { CreatorCompanionPending = pendingRegistrationPaths.Contains(ProjectRules.NormalizePath(x.Path)), CreatorCompanionUnknown = unknownRegistrationPaths.Contains(ProjectRules.NormalizePath(x.Path)) });
-        Replace(Projects, ProjectOrdering.Apply(visible, ProjectSort)); UpdateProjectState();
+        var filtered = ProjectStatusFilterIndex switch
+        {
+            1 => visible.Where(IsProjectPinned),
+            2 => visible.Where(ProjectAttentionConverter.NeedsAttention),
+            _ => visible
+        };
+        var sorted = ProjectOrdering.Apply(filtered, ProjectSort).OrderByDescending(IsProjectPinned).ToArray();
+        var visiblePaths = sorted.Select(x => x.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        for (var index = Projects.Count - 1; index >= 0; index--)
+            if (!visiblePaths.Contains(Projects[index].Path))
+                Projects.RemoveAt(index);
+        for (var index = 0; index < sorted.Length; index++)
+        {
+            var next = sorted[index];
+            if (index < Projects.Count && Projects[index] == next) continue;
+            var prior = index < Projects.Count && Projects[index].Path.Equals(next.Path, StringComparison.OrdinalIgnoreCase)
+                ? Projects[index]
+                : Projects.FirstOrDefault(x => x.Path.Equals(next.Path, StringComparison.OrdinalIgnoreCase));
+            if (prior is null) Projects.Insert(index, next);
+            else
+            {
+                var position = Projects.IndexOf(prior);
+                if (position != index) Projects.Move(position, index);
+                if (prior != next) Projects[index] = next;
+            }
+        }
+        UpdateProjectState();
     }
     private void RenderWorkspace()
     {
@@ -300,7 +343,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         SelectedProjects.Clear(); NotifyProjectSelection();
         WorkspaceAttention = fresh.FirstOrDefault(x => x.Incomplete || x.Status != "Ready" || x.MissingPackages.Length > 0) is { } attention ? ProjectAttentionConverter.Description(attention) : "";
         OnPropertyChanged(nameof(WorkspaceAttention)); OnPropertyChanged(nameof(WorkspaceAttentionVisibility)); OnPropertyChanged(nameof(MissingPackagesActionVisibility));
-        WorkspaceTitle = projects.Length == 1 ? projects[0].Name : string.Format(UiText.Text("{0} projects"), projects.Length); PackageFilter = ""; LibraryFilter = ""; FavoritesOnly = false; BrowsingProjectPackages = true; RenderWorkspace(); RefreshLibraryRows(); CurrentPage = "Workspace";
+        WorkspaceTitle = projects.Length == 1 ? projects[0].Name : string.Join(" · ", projects.Select(project => project.Name)); PackageFilter = ""; LibraryFilter = ""; FavoritesOnly = false; BrowsingProjectPackages = true; RenderWorkspace(); RefreshLibraryRows(); CurrentPage = "Workspace";
         if (!reload && fresh.Count == 1 && fresh[0].Incomplete && fresh[0].PackageRetrySafe && fresh[0].MissingPackages.Length > 0 &&
             !IsClosingApp && !IsBusy && !IsApplyingPackages && !ImportBlocksAutomaticRetry(fresh[0].Path) && automaticPackageRetries.Add(fresh[0].Path))
             await RetryMissingPackages();

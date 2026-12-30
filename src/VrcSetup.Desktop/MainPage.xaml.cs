@@ -81,6 +81,17 @@ public sealed partial class MainPage : Page, IDesktopInteraction
             catch (Exception error) { initializedCompletion.TrySetException(error); }
         };
     }
+    private async void ApplyImportChoicesClicked(object sender, RoutedEventArgs args)
+    {
+        if (await ShowDialog(new()
+        {
+            Title = "Apply platform and packages to all files",
+            Content = UiText.Text("The other drafts will use these packages and platform. Their names and files will stay as they are."),
+            PrimaryButtonText = "Apply", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close
+        }) == ContentDialogResult.Primary)
+            ViewModel.ApplyImportChoicesToAll();
+    }
+
     private void SyncDiagnosticsTab()
     {
         if (ViewModel.DeveloperMode && !ActivityTabs.Items.Contains(DiagnosticsTab)) ActivityTabs.Items.Add(DiagnosticsTab);
@@ -89,7 +100,8 @@ public sealed partial class MainPage : Page, IDesktopInteraction
     private void ShowPage(string page)
     {
         if (informationExpanded) SetInformationExpanded(false);
-        if (page != "Projects") ProjectList.SelectedItems.Clear();
+        if (page == "Workspace") ProjectList.SelectedItems.Clear();
+        if (page != "Projects") HideProjectDetails();
         ProjectsView.Visibility = page == "Projects" ? Visibility.Visible : Visibility.Collapsed;
         SetOpenProjectTracking(page == "Projects");
         if (page is not ("Create" or "ImportPackages")) importDetail = ImportDetail.None;
@@ -163,7 +175,7 @@ public sealed partial class MainPage : Page, IDesktopInteraction
         if (!Navigation.IsPaneOpen || Navigation.DisplayMode != NavigationViewDisplayMode.Expanded) return false;
         var menus = Navigation.MenuItems.OfType<FrameworkElement>().Sum(x => x.ActualHeight);
         var footer = Navigation.FooterMenuItems.OfType<FrameworkElement>().Sum(x => x.ActualHeight) + InformationItem.ActualHeight + 16;
-        var extra = 4 * Math.Max(36, InformationItem.ActualHeight) + 14;
+        var extra = 5 * Math.Max(36, InformationItem.ActualHeight) + 14;
         return Navigation.ActualHeight >= menus + footer + extra + 96;
     }
     private void SetInformationExpanded(bool expanded)
@@ -175,6 +187,7 @@ public sealed partial class MainPage : Page, IDesktopInteraction
     {
         NewProjectForm.Width = Math.Clamp(PresetEditor.ActualWidth, 280, 560);
         ProjectSearch.Width = Math.Clamp(ProjectsView.ActualWidth - (ViewModel.SelectedProjects.Count >= 2 ? ManageSelectionAction.ActualWidth + 16 : 0), 140, 320);
+        ProjectDetailsPanel.Width = Math.Min(360, Math.Max(0, ProjectsView.ActualWidth));
         var stackProjectColumns = ProjectsView.ActualWidth < 640;
         ProjectColumnHeaders.ColumnDefinitions[1].Width = new GridLength(stackProjectColumns ? 0 : 260);
         ProjectColumnHeaders.ColumnDefinitions[2].Width = new GridLength(stackProjectColumns ? 0 : 200);
@@ -204,9 +217,13 @@ public sealed partial class MainPage : Page, IDesktopInteraction
             ImportDraftTabs.Visibility = ViewModel.ImportDrafts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             SingleImportSource.Visibility = ViewModel.ImportDrafts.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
             PackageDropZone.Visibility = hasFile ? Visibility.Collapsed : Visibility.Visible;
-            PackageDropZone.MinHeight = hasJobs ? 120 : Math.Max(220, Math.Min(400, CreateHost.ActualHeight * .65));
-            DropLayout.VerticalAlignment = VerticalAlignment.Center;
-            DropLayout.HorizontalAlignment = HorizontalAlignment.Center;
+            var emptyImport = !hasFile && !hasJobs && ViewModel.ImportErrorVisibility == Visibility.Collapsed;
+            ImportPageHeader.Visibility = hasFile ? Visibility.Visible : Visibility.Collapsed;
+            PackageDropZone.Width = Math.Min(480, CreateForm.Width);
+            PackageDropZone.MinHeight = hasJobs ? 140 : Math.Clamp(CreateView.ActualHeight * .64, 230, 400);
+            ImportMark.Visibility = hasJobs ? Visibility.Collapsed : Visibility.Visible;
+            DropFileLabel.FontSize = hasJobs ? 18 : 26;
+            CreateLayout.Margin = new Thickness(0, emptyImport ? Math.Max(0, (CreateView.ActualHeight - PackageDropZone.MinHeight) * .43) : 0, 0, 0);
             AddImportFilesButton.Visibility = hasFile ? Visibility.Visible : Visibility.Collapsed;
             ImportPrimaryAction.Visibility = hasFile ? Visibility.Visible : Visibility.Collapsed;
             ReviewAction.Visibility = hasFile || ViewModel.ImportErrorVisibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
@@ -221,10 +238,6 @@ public sealed partial class MainPage : Page, IDesktopInteraction
             PcPlatformButton.IsChecked = ViewModel.BuildTarget == "StandaloneWindows64";
             QuestPlatformButton.IsChecked = ViewModel.BuildTarget == "Android";
             IosPlatformButton.IsChecked = ViewModel.BuildTarget == "iOS";
-            var narrow = CreateForm.Width < 560;
-            Grid.SetColumn(ChoosePackageButton, narrow ? 1 : 2); Grid.SetRow(ChoosePackageButton, narrow ? 1 : 0);
-            ChoosePackageButton.HorizontalAlignment = HorizontalAlignment.Left;
-            Grid.SetColumnSpan(DropFileLabel, narrow ? 2 : 1);
         }
         if (SettingsView.ActualWidth > 0) SettingsForm.Width = Math.Max(1, SettingsView.ActualWidth - 24);
     }
@@ -302,8 +315,64 @@ public sealed partial class MainPage : Page, IDesktopInteraction
             if (ViewModel.LatestProjectBackup(project) is { } backup) await ViewModel.RestoreHistoryBackupAsync(backup);
             else await ShowDialog(new() { Title = "Restore backup", Content = UiText.Text("No backup is available for this project."), CloseButtonText = "Close" });
         };
-        menu.Items.Add(restore); menu.ShowAt(anchor);
+        var details = new MenuFlyoutItem { Text = UiText.Text("Project details") };
+        details.Click += (_, _) => ShowProjectDetails(project);
+        var copyPath = new MenuFlyoutItem { Text = UiText.Text("Copy path") };
+        copyPath.Click += (_, _) => CopyProjectPath(project);
+        var pin = new MenuFlyoutItem { Text = UiText.Text(ViewModel.IsProjectPinned(project) ? "Unpin project" : "Pin project") };
+        pin.Click += async (_, _) => await ViewModel.ToggleProjectPinAsync(project);
+        menu.Items.Add(details);
+        menu.Items.Add(pin);
+        menu.Items.Add(copyPath);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(restore);
+        menu.ShowAt(anchor);
     }
+    private FrameworkElement? projectDetailsInvoker;
+
+    private void ShowProjectDetailsClicked(object sender, RoutedEventArgs args)
+    {
+        if (sender is FrameworkElement { DataContext: ProjectSnapshot project } anchor)
+        {
+            projectDetailsInvoker = anchor;
+            ShowProjectDetails(project);
+        }
+    }
+
+    private void ShowProjectDetails(ProjectSnapshot project)
+    {
+        ProjectDetailsPanel.DataContext = project;
+        ProjectDetailsPanel.Visibility = Visibility.Visible;
+        CloseProjectDetails.Focus(FocusState.Programmatic);
+    }
+
+    private void HideProjectDetails()
+    {
+        ProjectDetailsPanel.Visibility = Visibility.Collapsed;
+        ProjectDetailsPanel.DataContext = null;
+        projectDetailsInvoker = null;
+    }
+
+    private void CloseProjectDetailsClicked(object sender, RoutedEventArgs args)
+    {
+        var invoker = projectDetailsInvoker;
+        HideProjectDetails();
+        if (invoker?.IsLoaded == true) invoker.Focus(FocusState.Programmatic);
+    }
+
+    private void CopyProjectPathClicked(object sender, RoutedEventArgs args)
+    {
+        if (sender is FrameworkElement { DataContext: ProjectSnapshot project }) CopyProjectPath(project);
+    }
+
+    private void CopyProjectPath(ProjectSnapshot project)
+    {
+        var data = new DataPackage();
+        data.SetText(project.Path);
+        Clipboard.SetContent(data);
+        ViewModel.NotifyProjectPathCopied();
+    }
+
     private async void ProjectAttentionClicked(object sender, RoutedEventArgs args)
     {
         if (ViewModel.IsClosingApp || (sender as FrameworkElement)?.DataContext is not ProjectSnapshot project) return;
@@ -408,17 +477,32 @@ public sealed partial class MainPage : Page, IDesktopInteraction
     private void PresetRemoveClicked(object sender, RoutedEventArgs args) => PackageScrollStability.Run(sender as FrameworkElement, () => ViewModel.RemovePresetPackageCommand.Execute((sender as FrameworkElement)?.DataContext as UiPackageRow));
     private void LibraryAddClicked(object sender, RoutedEventArgs args) => ViewModel.AddLibraryPackageCommand.Execute((sender as FrameworkElement)?.DataContext as UiPackageRow);
     private async void PackageStarClicked(object sender, RoutedEventArgs args) => await ViewModel.TogglePackageFavoriteCommand.ExecuteAsync((sender as FrameworkElement)?.DataContext as UiPackageRow);
-    private void PackageDragLeave(object sender, DragEventArgs args) => PackageDropZone.BorderThickness = new Thickness(1);
-    private void PackageDragOver(object sender, DragEventArgs args)
-    { if (args.DataView.Contains(StandardDataFormats.StorageItems)) { args.AcceptedOperation = DataPackageOperation.Copy; PackageDropZone.BorderThickness = new Thickness(3); args.DragUIOverride.Caption = "Import UnityPackage"; args.DragUIOverride.IsCaptionVisible = true; } }
-    private async void PackageDropped(object sender, DragEventArgs args)
+    private bool importDragActive;
+    private void PackageDragLeave(object sender, DragEventArgs args) => UpdateImportDragVisual(false);
+
+    private void UpdateImportDragVisual(bool active)
     {
-        args.Handled = true;
-        PackageDropZone.BorderThickness = new Thickness(1);
-        if (!args.DataView.Contains(StandardDataFormats.StorageItems)) return;
-        var items = await args.DataView.GetStorageItemsAsync();
-        ViewModel.StageImportFiles(items.Select(x => x.Path));
+        if (importDragActive == active) return;
+        importDragActive = active;
+        DragHighlight.Opacity = active ? 1 : 0;
+        if (!MotionEnabled) return;
+        var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(ImportMark);
+        visual.CenterPoint = new(38, 38, 0);
+        var animation = visual.Compositor.CreateVector3KeyFrameAnimation();
+        animation.InsertKeyFrame(1, active ? new(1.09f, 1.09f, 1) : new(1, 1, 1));
+        animation.Duration = TimeSpan.FromMilliseconds(160);
+        visual.StartAnimation("Scale", animation);
     }
+
+    private void PackageDragOver(object sender, DragEventArgs args)
+    {
+        if (!args.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        args.AcceptedOperation = DataPackageOperation.Copy;
+        args.DragUIOverride.Caption = UiText.Text("Import package");
+        args.DragUIOverride.IsCaptionVisible = true;
+        UpdateImportDragVisual(true);
+    }
+
     private async void ImportFilesClicked(object sender, RoutedEventArgs args)
     {
         if (!await ViewModel.NavigateAsync("Create")) return;
@@ -429,10 +513,11 @@ public sealed partial class MainPage : Page, IDesktopInteraction
     }
     private async void ImportFilesDropped(object sender, DragEventArgs args)
     {
+        UpdateImportDragVisual(false);
         args.Handled = true;
         if (!args.DataView.Contains(StandardDataFormats.StorageItems)) return;
         var files = await args.DataView.GetStorageItemsAsync();
-        ViewModel.StageImportFiles(files.Where(x => x.Path.EndsWith(".unitypackage", StringComparison.OrdinalIgnoreCase)).Select(x => x.Path));
+        ViewModel.StageImportFiles(files.Select(x => x.Path));
     }
     private async void ImportDetailsExpanded(Expander sender, ExpanderExpandingEventArgs args)
     {
@@ -478,6 +563,12 @@ public sealed partial class MainPage : Page, IDesktopInteraction
         if (expandedImportAnchor == row.Id) expandedImportAnchor = null;
         StopImportDetailsMotion(expander); row.DetailsOpen = false; ConstrainForms();
     }
+    private async void OpenCompletedImportClicked(object sender, RoutedEventArgs args)
+    {
+        if (sender is FrameworkElement { DataContext: UiImportRow row })
+            await ViewModel.OpenCompletedImportAsync(row);
+    }
+
     private async void ImportPauseClicked(object sender, RoutedEventArgs args)
     { if ((sender as FrameworkElement)?.DataContext is UiImportRow row) await ViewModel.PauseImportAsync(row); }
     private async void ImportLimitChanged(object sender, SelectionChangedEventArgs args)

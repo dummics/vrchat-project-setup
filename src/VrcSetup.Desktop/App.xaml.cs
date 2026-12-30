@@ -58,9 +58,9 @@ public partial class App : Application
                 await app.Configuration.SaveAsync(config);
                 var main = new MainWindow(app); window = main; main.AppWindow.Move(new(-12000, -12000)); main.AppWindow.Show(false); await main.Page.Initialized;
                 var navigation = (Microsoft.UI.Xaml.Controls.NavigationView)main.Page.FindName("Navigation");
-                if ((navigation.MenuItems[0] as Microsoft.UI.Xaml.Controls.NavigationViewItem)?.Content as string != "Progetti") throw new System.IO.IOException("Italian navigation did not load.");
+                if ((navigation.MenuItems[0] as Microsoft.UI.Xaml.Controls.NavigationViewItem)?.Content as string != "Importa package") throw new System.IO.IOException("Italian navigation did not load.");
                 foreach (var page in new[] { "Settings", "Create", "Projects", "Presets" })
-                { main.Page.ViewModel.CurrentPage = page; await Task.Delay(100); await Verification.UiSmokeTest.Render(main.Page, System.IO.Path.Combine(output, page.ToLowerInvariant() + "-it.png")); }
+                { main.Page.ViewModel.CurrentPage = page; await Task.Delay(250); await Verification.UiSmokeTest.Render(main.Page, System.IO.Path.Combine(output, page.ToLowerInvariant() + "-it.png")); }
                 main.Page.ViewModel.CurrentPage = "Create";
                 if (arguments.Contains("--smoke-no-editor") && main.Page.ViewModel.EditorReady)
                     throw new System.IO.IOException("The no-editor fixture unexpectedly found a configured editor.");
@@ -81,7 +81,7 @@ public partial class App : Application
                 var button = Verification.UiSmokeTest.Descendants(suggestions).OfType<Microsoft.UI.Xaml.Controls.Button>().Single();
                 var viewport = (Microsoft.UI.Xaml.Controls.ScrollViewer)main.Page.FindName("CreateView");
                 var top = button.TransformToVisual(viewport).TransformPoint(new(0, 0)).Y;
-                if (!main.Page.ViewModel.EditorReady && top + button.ActualHeight > viewport.ActualHeight)
+                if (top + button.ActualHeight > viewport.ActualHeight)
                 {
                     viewport.ChangeView(null, viewport.VerticalOffset + top + button.ActualHeight - viewport.ActualHeight + 8, null, true);
                     await Task.Delay(100); main.Page.UpdateLayout();

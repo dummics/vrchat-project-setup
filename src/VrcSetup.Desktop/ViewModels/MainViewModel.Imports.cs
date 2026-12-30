@@ -50,6 +50,19 @@ public sealed partial class MainViewModel
             return usage;
         }
     }
+    public void ApplyImportChoicesToAll()
+    {
+        var selection = CurrentCreationSelection();
+        foreach (var draft in ImportDrafts.Where(x => x != SelectedImportDraft))
+        {
+            draft.Platform = BuildTarget;
+            draft.Packages = new(selection);
+            draft.ExcludedPackages.Clear();
+            if (SelectedImportDraft is { } source)
+                foreach (var (id, version) in source.ExcludedPackages) draft.ExcludedPackages[id] = version;
+        }
+    }
+
     [ObservableProperty, NotifyPropertyChangedFor(nameof(MemoryWarningVisibility))] public partial string MemoryWarning { get; set; } = "";
     public Visibility MemoryWarningVisibility => MemoryWarning.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     private SystemResourceUsage? lastResource;
@@ -77,15 +90,25 @@ public sealed partial class MainViewModel
     public void StageImportFiles(IEnumerable<string> selected)
     {
         if (IsClosingApp) return;
+        var previousDraft = SelectedImportDraft;
+        UiImportDraft? newDraft = null;
+        var duplicate = false;
         ImportError = "";
         foreach (var path in selected.Select(x => ProjectRules.NormalizePath(x)).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             if (!path.EndsWith(".unitypackage", StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
             { ImportError = "Choose a .unitypackage file, not a folder or another file type."; continue; }
-            if (ImportDrafts.Any(x => x.File.Equals(path, StringComparison.OrdinalIgnoreCase))) continue;
-            ImportDrafts.Add(new(path, ProjectRules.SuggestName(path, config), ProjectRules.SuggestBuildTarget(path)));
+            if (ImportDrafts.Any(x => x.File.Equals(path, StringComparison.OrdinalIgnoreCase)))
+            {
+                duplicate = true;
+                continue;
+            }
+            newDraft = new(path, ProjectRules.SuggestName(path, config), ProjectRules.SuggestBuildTarget(path));
+            ImportDrafts.Add(newDraft);
         }
-        SelectedImportDraft = ImportDrafts.LastOrDefault(); NotifyDrafts();
+        SelectedImportDraft = newDraft ?? previousDraft;
+        if (duplicate && newDraft is null && ImportError.Length == 0) ImportError = "This package is already in the import list.";
+        NotifyDrafts();
     }
     public void RemoveImportDraft(UiImportDraft draft)
     {
@@ -94,6 +117,18 @@ public sealed partial class MainViewModel
         if (ImportDrafts.Count == 0) { PackageFile = ""; ProjectName = ""; }
         NotifyDrafts();
     }
+    public async Task OpenCompletedImportAsync(UiImportRow row)
+    {
+        var path = ProjectRules.NormalizePath(row.Path);
+        var project = allProjects.FirstOrDefault(x => ProjectRules.NormalizePath(x.Path).Equals(path, StringComparison.OrdinalIgnoreCase));
+        if (project is null)
+        {
+            await RefreshProjectsCore();
+            project = allProjects.FirstOrDefault(x => ProjectRules.NormalizePath(x.Path).Equals(path, StringComparison.OrdinalIgnoreCase));
+        }
+        if (project is not null) await LaunchProjectCommand.ExecuteAsync(project);
+    }
+
     public bool HasActiveImports => app.Imports.HasActiveJobs;
     private bool ImportBlocksAutomaticRetry(string path) => app.Imports.Snapshot()
         .Any(job => (job.Active || job.DiscardRequested || job.State == "Paused") && job.Plan.Projects.Any(p => p.Path.Equals(path, StringComparison.OrdinalIgnoreCase)));
@@ -317,6 +352,13 @@ public sealed class UiImportRow(ImportJob job) : ObservableObject
             _ => ""
         };
     public int Progress => Job.Progress;
+    public bool ProgressIndeterminate => Job.State is "Pausing" or "Cancelling" || Progress <= 0;
+    public Visibility OpenProjectVisibility => !Job.DiscardCompleted && !Job.DiscardRequested
+        && Job.State is "Completed" or "Recovered"
+        && AttentionVisibility == Visibility.Collapsed
+        ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ProgressVisibility => Job.State is "Running" or "Pausing" or "Cancelling"
+        ? Visibility.Visible : Visibility.Collapsed;
     private int? queueLimit;
     public int? QueueLimit { get => queueLimit; set { if (SetProperty(ref queueLimit, value)) { OnPropertyChanged(nameof(Message)); OnPropertyChanged(nameof(MessageVisibility)); } } }
     public Visibility MessageVisibility => Message.Length > 0 ? Visibility.Visible : Visibility.Collapsed;

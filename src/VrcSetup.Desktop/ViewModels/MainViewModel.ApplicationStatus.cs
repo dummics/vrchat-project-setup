@@ -8,7 +8,8 @@ namespace VrcSetup_Desktop.ViewModels;
 public sealed partial class MainViewModel
 {
     [ObservableProperty] public partial int UpdateDownloadPercent { get; set; }
-    [ObservableProperty] public partial string ApplicationNotice { get; set; } = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasApplicationNotice))] public partial string ApplicationNotice { get; set; } = "";
+    public bool HasApplicationNotice => ApplicationNotice.Length > 0;
     private int noticeSequence;
     private void ShowSavedFeedback(string message)
     {
@@ -24,7 +25,10 @@ public sealed partial class MainViewModel
         || HasActiveImports || IsDownloadingUpdate || IsInstallingUpdate || IsCheckingUpdate;
     public bool ApplicationProgressIndeterminate => !IsDownloadingUpdate || UpdateStatus == "Preparing update…";
     public Visibility ApplicationProgressVisibility => ApplicationWorking ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility ApplicationStatusVisibility => ApplicationStatus.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ApplicationStatusVisibility => RunningOperations.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility UpdateActionVisibility => HasApplicationUpdate || IsUpdateReady || UpdateFailed ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility StatusBarVisibility => ApplicationWorking || RunningOperations.Count > 0 || UpdateActionVisibility == Visibility.Visible
+        ? Visibility.Visible : Visibility.Collapsed;
     public Visibility ApplicationStopVisibility => IsBusy && !IsApplyingPackages && !IsPreparingImport ? Visibility.Visible : Visibility.Collapsed;
     public bool CanUseUpdateAction => !IsClosingApp && MainInteractionEnabled && !IsBusy && !IsCreatingProject && !IsApplyingPackages && !IsDownloadingUpdate && !IsCheckingUpdate;
     public string ApplicationStatus
@@ -52,8 +56,7 @@ public sealed partial class MainViewModel
             if (IsSearchingPackages) parts.Add(UiText.Text("Searching packages…"));
             if (MemoryWarning.Length > 0) parts.Add(UiText.Text(app.Imports.Resources?.MemoryHigh == true ? "Memory nearly full" : "CPU busy"));
             if (parts.Count == 0 && (IsBusy || IsRefreshing)) parts.Add(UiText.Text("Working…"));
-            if (ApplicationNotice.Length > 0 && !IsBusy && !IsApplyingPackages && !IsDownloadingUpdate && !IsInstallingUpdate) parts.Insert(0, ApplicationNotice);
-            return parts.Count > 0 ? string.Join(" · ", parts) : UiText.Text(UpdateSummary);
+            return string.Join(" · ", parts);
         }
     }
     private void InitializeApplicationStatus()
@@ -62,7 +65,7 @@ public sealed partial class MainViewModel
         {
             if (args.PropertyName is nameof(IsClosingApp) or nameof(IsBusy) or nameof(IsRefreshing) or nameof(IsInspectingPackage) or nameof(IsPreparingImport) or nameof(IsSearchingPackages)
                 or nameof(IsApplyingPackages) or nameof(HasActiveImports) or nameof(IsDownloadingUpdate) or nameof(UpdateDownloadPercent)
-                or nameof(IsInstallingUpdate) or nameof(UpdateFailed) or nameof(UpdateStatus) or nameof(IsCheckingUpdate) or nameof(MemoryWarning) or nameof(ApplicationNotice))
+                or nameof(IsInstallingUpdate) or nameof(UpdateFailed) or nameof(UpdateStatus) or nameof(IsCheckingUpdate) or nameof(MemoryWarning) or nameof(HasApplicationUpdate) or nameof(IsUpdateReady))
                 NotifyApplicationStatus();
         };
     }
@@ -70,6 +73,7 @@ public sealed partial class MainViewModel
     {
         RefreshRunningOperations();
         OnPropertyChanged(nameof(ApplicationStatus)); OnPropertyChanged(nameof(ApplicationStatusVisibility));
+        OnPropertyChanged(nameof(UpdateActionVisibility)); OnPropertyChanged(nameof(StatusBarVisibility));
         OnPropertyChanged(nameof(ApplicationWorking)); OnPropertyChanged(nameof(ApplicationProgressVisibility));
         OnPropertyChanged(nameof(ApplicationProgressIndeterminate)); OnPropertyChanged(nameof(ApplicationStopVisibility));
         OnPropertyChanged(nameof(CanUseUpdateAction));

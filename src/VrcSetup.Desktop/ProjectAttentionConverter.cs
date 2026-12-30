@@ -19,11 +19,15 @@ public sealed class ProjectAttentionConverter : IValueConverter
             message += "\n" + UiText.Text("Poiyomi Pro also needs Patreon sign-in in Unity to download the shader.");
         return message;
     }
+    internal static bool NeedsAttention(ProjectSnapshot project) =>
+        project.CreatorCompanionPending || project.CreatorCompanionUnknown || project.Incomplete
+        || project.Status != "Ready" || project.MissingPackages.Length > 0;
+
     public object Convert(object value, Type targetType, object parameter, string language)
     {
         if (value is not ProjectSnapshot project) return Visibility.Collapsed;
         if (parameter?.ToString() == "Label") return project.Incomplete ? "Setup unfinished" : project.Status;
-        return project.CreatorCompanionPending || project.CreatorCompanionUnknown || project.Incomplete || project.Status != "Ready" || project.MissingPackages.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        return NeedsAttention(project) ? Visibility.Visible : Visibility.Collapsed;
     }
     public object ConvertBack(object value, Type targetType, object parameter, string language) => throw new NotSupportedException();
 }

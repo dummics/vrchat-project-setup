@@ -212,6 +212,7 @@ public sealed class ConfigurationStore(AppPaths paths)
         config.VpmPackages = new(config.VpmPackages ?? [], StringComparer.OrdinalIgnoreCase);
         config.PackagePresets = new(config.PackagePresets ?? [], StringComparer.OrdinalIgnoreCase);
         config.CreationRecipes = new(config.CreationRecipes ?? [], StringComparer.OrdinalIgnoreCase);
+        config.PinnedProjects = config.PinnedProjects?.Where(path => !string.IsNullOrWhiteSpace(path)).Distinct(StringComparer.OrdinalIgnoreCase).ToList() ?? [];
         config.SavedProjectNames = new(config.SavedProjectNames ?? [], StringComparer.OrdinalIgnoreCase);
         config.Naming ??= new(); config.Naming.RegexRemovePatterns ??= [];
         config.Diagnostics ??= new();
