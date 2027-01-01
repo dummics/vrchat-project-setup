@@ -5,8 +5,9 @@ runs:
   steps:
     - name: Preserve upgrade evidence
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
+        compression-level: 0
         name: installer-upgrade-verification
         path: |
           ${{ runner.temp }}/update-full/*.json

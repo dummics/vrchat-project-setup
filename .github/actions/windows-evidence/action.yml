@@ -14,8 +14,9 @@ runs:
         }
     - name: Preserve native UI verification evidence
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
+        compression-level: 0
         name: native-ui-verification
         path: |
           ${{ runner.temp }}/vrcsetup-ui

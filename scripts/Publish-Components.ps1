@@ -28,7 +28,7 @@ foreach ($category in $groups.Keys | Sort-Object) {
     $files = [ordered]@{}
     try {
         foreach ($file in $groups[$category] | Sort-Object { $_.Relative }) {
-            $entry = $archive.CreateEntry($file.Relative,[IO.Compression.CompressionLevel]::SmallestSize)
+            $entry = $archive.CreateEntry($file.Relative,[IO.Compression.CompressionLevel]::Optimal)
             $entry.LastWriteTime = [DateTimeOffset]::new(2000,1,1,0,0,0,[TimeSpan]::Zero)
             $input = [IO.File]::OpenRead($file.Source); $output = $entry.Open()
             try { $input.CopyTo($output) } finally { $input.Dispose(); $output.Dispose() }

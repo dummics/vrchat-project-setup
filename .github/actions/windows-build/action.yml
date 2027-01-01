@@ -50,3 +50,9 @@ runs:
         Receive-Job $fixtures -Wait -ErrorAction Stop
         if ($fixtures.State -ne 'Completed') { throw 'Fixture tests did not complete.' }
         if ($baseArchive) { "UPDATE_BASE_ARCHIVE=$baseArchive" >> $env:GITHUB_ENV }
+    - name: Save dependencies before integration tests and publication
+      if: env.NUGET_SAVE_KEY != ''
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ env.NUGET_PACKAGES }}
+        key: ${{ env.NUGET_SAVE_KEY }}

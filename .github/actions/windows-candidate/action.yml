@@ -24,8 +24,9 @@ runs:
         [IO.File]::WriteAllText((Join-Path $pwd 'release/CANDIDATE-SHA256.txt'), "$hash  $([IO.Path]::GetFileName($archive))`n")
         @("Pull request candidate $env:RELEASE_VERSION", "Head commit: $env:CANDIDATE_COMMIT", "Build commit: $env:CANDIDATE_BUILD_COMMIT", 'Verify the SHA-256 checksum, extract the ZIP, then run Install VRC Project Setup.bat.', 'This artifact does not publish a release or provide an in-app update feed.') | Set-Content -LiteralPath (Join-Path $pwd 'release/CANDIDATE.txt') -Encoding utf8
     - name: Preserve installable pull request candidate
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
+        compression-level: 0
         name: vrcsetup-candidate-${{ github.event.pull_request.head.sha }}
         path: |
           release/VrcSetup-${{ env.RELEASE_ASSET_ID }}-win-x64.zip
