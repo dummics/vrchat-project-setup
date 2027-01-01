@@ -264,7 +264,8 @@ jobs:
           $full = Join-Path $pwd "release/Install-VrcSetup-$env:RELEASE_ASSET_ID-win-x64.exe"
           # The legacy UI fixture responds only on the ordinary feed. Exercise
           # cross-framework setup directly, including the new app's first launch.
-          ./scripts/Test-ApplicationUpdate.ps1 -BasePayload $basis -UpdateInstaller $full -OutputDirectory (Join-Path $env:RUNNER_TEMP 'update-full') -ComponentsDirectory (Join-Path $pwd release)
+          # Stable clients exclude alpha updates. Exercise the manual installer handoff.
+          ./scripts/Test-ApplicationUpdate.ps1 -DirectInstaller:($env:RELEASE_VERSION -match '-alpha\.') -BasePayload $basis -UpdateInstaller $full -OutputDirectory (Join-Path $env:RUNNER_TEMP 'update-full') -ComponentsDirectory (Join-Path $pwd release)
       - name: Preserve upgrade evidence
         if: always() && env.UPDATE_BASE_ARCHIVE != ''
         uses: actions/upload-artifact@v4

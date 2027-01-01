@@ -152,14 +152,17 @@ public sealed class ComponentDelivery(HttpClient client)
                     await using (var input = await response.Content.ReadAsStreamAsync(token))
                     await using (var output = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
                     {
+                        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                         var buffer = new byte[81920]; long total = 0; int count;
                         while ((count = await input.ReadAsync(buffer, token)) > 0)
                         {
                             total += count; if (total > module.Bytes) throw new IOException("Oversized component.");
+                            hash.AppendData(buffer, 0, count);
                             await output.WriteAsync(buffer.AsMemory(0, count), token); progress.Report(total);
                         }
+                        if (total != module.Bytes || !Convert.ToHexString(hash.GetHashAndReset()).Equals(module.Sha256, StringComparison.OrdinalIgnoreCase))
+                            throw new IOException("Component verification failed.");
                     }
-                    if (!await MatchesAsync(temporary, module.Sha256, module.Bytes, token)) throw new IOException("Component verification failed.");
                     File.Move(temporary, destination, true); return module.Bytes;
                 }
                 catch (HttpRequestException) when (attempt < 2 && !token.IsCancellationRequested) { await Task.Delay(TimeSpan.FromSeconds(attempt + 1), token); }
