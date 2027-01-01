@@ -122,6 +122,7 @@ public sealed partial class MainPage : Page, IDesktopInteraction
         importEditorOpen = page == "ImportPackages";
         ActivityView.Visibility = page == "Activity" ? Visibility.Visible : Visibility.Collapsed;
         SettingsView.Visibility = page == "Settings" ? Visibility.Visible : Visibility.Collapsed;
+        AnimateNavigation(page);
         syncingNavigation = true;
         try { Navigation.SelectedItem = Navigation.MenuItems.Concat(Navigation.FooterMenuItems).OfType<NavigationViewItem>().FirstOrDefault(x => x.Tag?.ToString() == (page is "Workspace" or "Catalog" or "NewProject" ? "Projects" : page == "ImportPackages" ? "Create" : page)); }
         finally { syncingNavigation = false; }
