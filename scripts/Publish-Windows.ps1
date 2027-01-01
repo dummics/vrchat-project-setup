@@ -71,7 +71,7 @@ $manifest = [ordered]@{ Version=$Version; Files=$hashes }
 $archive = Join-Path $OutputDirectory ('VrcSetup-' + $assetId + '-win-x64.zip')
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archiveClock = [Diagnostics.Stopwatch]::StartNew()
-[IO.Compression.ZipFile]::CreateFromDirectory($payload,$archive,[IO.Compression.CompressionLevel]::SmallestSize,$false)
+[IO.Compression.ZipFile]::CreateFromDirectory($payload,$archive,[IO.Compression.CompressionLevel]::Optimal,$false)
 $stageSeconds['portable-compression'] = [math]::Round($archiveClock.Elapsed.TotalSeconds, 2)
 $installer = $null
 if (-not $SkipInstaller) {

@@ -11,7 +11,7 @@ public sealed partial class MainPage
     private DispatcherQueueTimer? openProjectTimer;
     private bool readingOpenProjects;
     private HashSet<string> openProjectPaths = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<FontIcon> projectOpenIndicators = [];
+    private readonly HashSet<FrameworkElement> projectRows = [];
 
     private void InitializeOpenProjectIndicators()
     {
@@ -56,28 +56,31 @@ public sealed partial class MainPage
     internal void ApplyOpenProjectPaths(HashSet<string> paths)
     {
         openProjectPaths = paths;
-        foreach (var indicator in projectOpenIndicators) UpdateProjectOpenIndicator(indicator);
+        foreach (var row in projectRows) UpdateProjectOpenIndicator(row);
     }
 
     private void ProjectOpenIndicatorLoaded(object sender, RoutedEventArgs args)
     {
-        if (sender is not FontIcon indicator) return;
-        projectOpenIndicators.Add(indicator);
-        UpdateProjectOpenIndicator(indicator);
+        if (sender is not FrameworkElement row) return;
+        projectRows.Add(row);
+        UpdateProjectOpenIndicator(row);
     }
 
     private void ProjectOpenIndicatorUnloaded(object sender, RoutedEventArgs args)
     {
-        if (sender is FontIcon indicator) projectOpenIndicators.Remove(indicator);
+        if (sender is FrameworkElement row) projectRows.Remove(row);
     }
 
     private void ProjectOpenIndicatorContextChanged(FrameworkElement sender, DataContextChangedEventArgs args)
     {
-        if (sender is FontIcon indicator) UpdateProjectOpenIndicator(indicator);
+        UpdateProjectOpenIndicator(sender);
     }
 
-    private void UpdateProjectOpenIndicator(FontIcon indicator)
-        => indicator.Visibility = indicator.DataContext is ProjectSnapshot project && openProjectPaths.Contains(project.Path)
+    private void UpdateProjectOpenIndicator(FrameworkElement row)
+    {
+        if (row.FindName("ProjectOpenIndicator") is not FontIcon indicator) return;
+        indicator.Visibility = row.DataContext is ProjectSnapshot project && openProjectPaths.Contains(project.Path)
             ? Visibility.Visible
             : Visibility.Collapsed;
+    }
 }
