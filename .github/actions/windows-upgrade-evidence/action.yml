@@ -1,0 +1,16 @@
+name: Collect upgrade diagnostics
+description: Collect upgrade diagnostics for VRC Project Setup
+runs:
+  using: composite
+  steps:
+    - name: Preserve upgrade evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: installer-upgrade-verification
+        path: |
+          ${{ runner.temp }}/update-full/*.json
+          ${{ runner.temp }}/rollback-to-winui/*.json
+          ${{ runner.temp }}/rollback-to-winui/failure.txt
+        if-no-files-found: ignore
+        retention-days: 7

@@ -1,0 +1,41 @@
+name: Verify installer, repair and upgrade
+description: Verify installer, repair and upgrade for VRC Project Setup
+runs:
+  using: composite
+  steps:
+    - name: Verify install, repair and shortcut migration
+      shell: pwsh
+      run: |
+        ./tests/Run-InstallerTests.ps1 -Installer (Join-Path $pwd "release/Install-VrcSetup-$env:RELEASE_ASSET_ID-win-x64.exe") -TestRoot (Join-Path $env:RUNNER_TEMP 'installer-lifecycle') -ComponentsDirectory (Join-Path $pwd release)
+    - name: Verify manual completion and version warnings
+      shell: pwsh
+      run: |
+        $fixture = Join-Path $env:RUNNER_TEMP 'manual-installer'
+        New-Item -ItemType Directory -Path $fixture | Out-Null
+        New-Item -ItemType File -Path (Join-Path $fixture '.manual-installer-fixture') | Out-Null
+        $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $pwd 'release/installer-build/VrcSetupInstaller.exe'))
+        $start.UseShellExecute = $false
+        foreach ($argument in @('--verify-manual-installer', $fixture, '--source-payload', (Join-Path $pwd "release/VrcSetup-$env:RELEASE_ASSET_ID-win-x64"), '--home', (Join-Path $fixture 'home'))) { $start.ArgumentList.Add($argument) }
+        $start.Environment['VRCSETUP_SKIP_PATH_UPDATE'] = '1'
+        $start.Environment['VRCSETUP_START_MENU_ROOT'] = Join-Path $fixture 'start'
+        $start.Environment['VRCSETUP_DESKTOP_ROOT'] = Join-Path $fixture 'desktop'
+        $process = [Diagnostics.Process]::Start($start)
+        if (-not $process.WaitForExit(120000)) { throw 'Manual installer verification timed out.' }
+        if ($process.ExitCode -ne 0) { Get-Content (Join-Path $fixture 'failure.txt'); throw 'Manual installer verification failed.' }
+        if (-not (Get-Content (Join-Path $fixture 'manual-installer.json') -Raw | ConvertFrom-Json).Passed) { throw 'Missing manual installer proof.' }
+    - name: Verify single-window installation engine
+      shell: pwsh
+      run: |
+        $desktop = @{}
+        ./tests/Test-HostedSetup.ps1 -Installer (Join-Path $pwd 'release/installer-build/VrcSetupInstaller.exe') -TestRoot (Join-Path $env:RUNNER_TEMP 'hosted-setup') -Version $env:RELEASE_VERSION @desktop
+    - name: Verify unified installer update and restart
+      if: env.UPDATE_BASE_ARCHIVE != ''
+      shell: pwsh
+      run: |
+        $basis = Join-Path $env:RUNNER_TEMP 'update-base'
+        Expand-Archive -LiteralPath $env:UPDATE_BASE_ARCHIVE -DestinationPath $basis
+        $full = Join-Path $pwd "release/Install-VrcSetup-$env:RELEASE_ASSET_ID-win-x64.exe"
+        # The legacy UI fixture responds only on the ordinary feed. Exercise
+        # cross-framework setup directly, including the new app's first launch.
+        # Stable clients exclude alpha updates. Exercise the manual installer handoff.
+        ./scripts/Test-ApplicationUpdate.ps1 -DirectInstaller:($env:RELEASE_VERSION -match '-alpha\.') -BasePayload $basis -UpdateInstaller $full -OutputDirectory (Join-Path $env:RUNNER_TEMP 'update-full') -ComponentsDirectory (Join-Path $pwd release)

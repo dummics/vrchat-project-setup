@@ -1,0 +1,52 @@
+name: Build Windows packages and test fixtures
+description: Build Windows packages and test fixtures for VRC Project Setup
+runs:
+  using: composite
+  steps:
+    - name: Build fixture tests
+      shell: pwsh
+      run: dotnet build tests/VrcSetup.Core.Tests/VrcSetup.Core.Tests.csproj -c Release -p:Platform=x64 --nologo
+    - name: Verify static update feed export
+      shell: pwsh
+      run: ./tests/Test-UpdateFeed.ps1 -OutputDirectory '${{ runner.temp }}/update-feed-fixture'
+    - name: Run fixture tests alongside installer and portable build
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        $fixtures = Start-Job -WorkingDirectory $pwd.Path -ScriptBlock {
+          dotnet test tests/VrcSetup.Core.Tests/VrcSetup.Core.Tests.csproj -c Release -p:Platform=x64 --no-build --nologo
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture tests failed.' }
+        }
+        $baseArchive = $null
+        # Use the newest complete, older release, across beta/rc/stable series.
+        . ./scripts/ReleaseVersion.ps1
+          $releases = gh api repos/dummics/vrchat-project-setup/releases | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Could not inspect previous releases.' }
+          $candidates = foreach ($release in $releases) {
+            if ($release.draft) { continue }
+            try { $key = Get-ReleaseVersion $release.tag_name } catch { continue }
+            if ($key.Core -eq [version]'0.4.0' -and $release.prerelease) { continue }
+            if ((Compare-ReleaseVersion $key.Text $env:RELEASE_VERSION) -ge 0) { continue }
+            if (-not ($release.assets | Where-Object name -eq "VrcSetup-$($key.Text)-win-x64.zip")) { continue }
+            if (-not ($release.assets | Where-Object name -eq 'SHA256SUMS.txt')) { continue }
+            [pscustomobject]@{ Release=$release; Core=$key.Core; Rank=$key.Rank; Iteration=$key.Iteration }
+          }
+          $basis = ($candidates | Sort-Object Core,Rank,Iteration -Descending | Select-Object -First 1).Release
+          if ($basis) {
+            $name = "VrcSetup-$($basis.tag_name.TrimStart('v'))-win-x64.zip"
+            $asset = $basis.assets | Where-Object name -eq $name | Select-Object -First 1
+            $sums = $basis.assets | Where-Object name -eq SHA256SUMS.txt | Select-Object -First 1
+            if ($asset -and $sums) {
+              $baseArchive = Join-Path $env:RUNNER_TEMP $name
+              Invoke-WebRequest $asset.browser_download_url -OutFile $baseArchive -MaximumRetryCount 3 -RetryIntervalSec 2
+              $checksumLines = gh api "repos/dummics/vrchat-project-setup/releases/assets/$($sums.id)" -H 'Accept: application/octet-stream'
+              if ($LASTEXITCODE -ne 0) { throw 'Could not download previous release checksums.' }
+              $expected = @($checksumLines | Where-Object { $_.Trim().EndsWith('  ' + $name) } | ForEach-Object { ($_.Trim() -split '\s+')[0] })
+              if ($expected.Count -ne 1 -or (Get-FileHash $baseArchive).Hash -ne $expected[0]) { throw 'Previous archive checksum failed.' }
+            }
+          }
+        ./scripts/Publish-Windows.ps1 -Version $env:RELEASE_VERSION -OutputDirectory release
+        Receive-Job $fixtures -Wait -ErrorAction Stop
+        if ($fixtures.State -ne 'Completed') { throw 'Fixture tests did not complete.' }
+        if ($baseArchive) { "UPDATE_BASE_ARCHIVE=$baseArchive" >> $env:GITHUB_ENV }

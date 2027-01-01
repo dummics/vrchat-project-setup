@@ -1,0 +1,48 @@
+name: Prepare SDK, NuGet cache and version
+description: Prepare SDK, NuGet cache and version for VRC Project Setup
+runs:
+  using: composite
+  steps:
+    - name: Detect compatible preinstalled SDK
+      id: sdk
+      shell: pwsh
+      run: |
+        $version = & dotnet --version 2>$null
+        $available = $LASTEXITCODE -eq 0 -and $version -match '^10\.0\.\d+$'
+        "available=$($available.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+        if ($available) { "Using preinstalled SDK $version (global.json rollForward applies)." }
+    - uses: actions/setup-dotnet@v5
+      if: steps.sdk.outputs.available != 'true'
+      with:
+        dotnet-version: '10.0.x'
+    - name: Cache NuGet packages
+      uses: actions/cache@v4
+      with:
+        path: ${{ env.NUGET_PACKAGES }}
+        key: nuget-windows-x64-v1-${{ hashFiles('global.json', '**/*.csproj', '**/NuGet.Config', '**/nuget.config', 'Directory.Packages.props') }}
+        restore-keys: nuget-windows-x64-v1-
+    - name: Validate version
+      shell: pwsh
+      run: |
+        $sourceVersion = ([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.Version
+        $version = if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') { $env:REQUESTED_VERSION } else { $sourceVersion }
+        . ./scripts/ReleaseVersion.ps1
+        $release = Get-ReleaseVersion $version
+        if ($sourceVersion -ne $release.Base) {
+          throw 'The base release version must match Directory.Build.props. Use scripts/Release.ps1.'
+        }
+        if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:VERIFY_ONLY -ne 'true' -and $env:GITHUB_REF -ne 'refs/heads/main') {
+          throw 'Create releases from main.'
+        }
+        $version = $release.Text
+        if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
+          # A candidate must compare lower than the eventual stable release.
+          $version = "$((Get-ReleaseVersion $sourceVersion).Core)-alpha.$env:GITHUB_RUN_NUMBER"
+          $version = (Get-ReleaseVersion $version).Text
+        }
+        if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:RELEASE_COMMIT -eq 'true') {
+          $tag = & git ls-remote --tags https://github.com/dummics/vrchat-project-setup.git "refs/tags/v$version"
+          if ($LASTEXITCODE -ne 0 -or -not $tag -or ($tag -split '\s+')[0] -ne $env:GITHUB_SHA) { throw 'Atomic release tag must match this exact source commit.' }
+        }
+        "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
+        "RELEASE_ASSET_ID=$((Get-ReleaseVersion $version).AssetId)" >> $env:GITHUB_ENV

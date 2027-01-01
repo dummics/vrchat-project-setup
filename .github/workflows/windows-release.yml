@@ -21,6 +21,7 @@ on:
     paths:
       - Directory.Build.props
       - .github/workflows/windows-release.yml
+      - '.github/actions/windows-*/**'
       - scripts/Publish-Windows.ps1
       - scripts/Publish-Components.ps1
 permissions:
@@ -41,326 +42,40 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Detect compatible preinstalled SDK
-        id: sdk
-        shell: pwsh
-        run: |
-          $version = & dotnet --version 2>$null
-          $available = $LASTEXITCODE -eq 0 -and $version -match '^10\.0\.\d+$'
-          "available=$($available.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
-          if ($available) { "Using preinstalled SDK $version (global.json rollForward applies)." }
-      - uses: actions/setup-dotnet@v5
-        if: steps.sdk.outputs.available != 'true'
-        with:
-          dotnet-version: '10.0.x'
-      - name: Cache NuGet packages
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.NUGET_PACKAGES }}
-          key: nuget-windows-x64-v1-${{ hashFiles('global.json', '**/*.csproj', '**/NuGet.Config', '**/nuget.config', 'Directory.Packages.props') }}
-          restore-keys: nuget-windows-x64-v1-
-      - name: Validate version
-        shell: pwsh
+
+      - name: Prepare SDK, NuGet cache and version
+        uses: ./.github/actions/windows-prepare
         env:
           REQUESTED_VERSION: ${{ inputs.version }}
           VERIFY_ONLY: ${{ inputs.verify_only }}
-        run: |
-          $sourceVersion = ([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.Version
-          $version = if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') { $env:REQUESTED_VERSION } else { $sourceVersion }
-          . ./scripts/ReleaseVersion.ps1
-          $release = Get-ReleaseVersion $version
-          if ($sourceVersion -ne $release.Base) {
-            throw 'The base release version must match Directory.Build.props. Use scripts/Release.ps1.'
-          }
-          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:VERIFY_ONLY -ne 'true' -and $env:GITHUB_REF -ne 'refs/heads/main') {
-            throw 'Create releases from main.'
-          }
-          $version = $release.Text
-          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
-            # A candidate must compare lower than the eventual stable release.
-            $version = "$((Get-ReleaseVersion $sourceVersion).Core)-alpha.$env:GITHUB_RUN_NUMBER"
-            $version = (Get-ReleaseVersion $version).Text
-          }
-          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:RELEASE_COMMIT -eq 'true') {
-            $tag = & git ls-remote --tags https://github.com/dummics/vrchat-project-setup.git "refs/tags/v$version"
-            if ($LASTEXITCODE -ne 0 -or -not $tag -or ($tag -split '\s+')[0] -ne $env:GITHUB_SHA) { throw 'Atomic release tag must match this exact source commit.' }
-          }
-          "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
-          "RELEASE_ASSET_ID=$((Get-ReleaseVersion $version).AssetId)" >> $env:GITHUB_ENV
-      - name: Build fixture tests
-        shell: pwsh
-        run: dotnet build tests/VrcSetup.Core.Tests/VrcSetup.Core.Tests.csproj -c Release -p:Platform=x64 --nologo
-      - name: Verify static update feed export
-        shell: pwsh
-        run: ./tests/Test-UpdateFeed.ps1 -OutputDirectory '${{ runner.temp }}/update-feed-fixture'
-      - name: Run fixture tests alongside installer and portable build
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $fixtures = Start-Job -WorkingDirectory $pwd.Path -ScriptBlock {
-            dotnet test tests/VrcSetup.Core.Tests/VrcSetup.Core.Tests.csproj -c Release -p:Platform=x64 --no-build --nologo
-            if ($LASTEXITCODE -ne 0) { throw 'Fixture tests failed.' }
-          }
-          $baseArchive = $null
-          # Use the newest complete, older release, across beta/rc/stable series.
-          . ./scripts/ReleaseVersion.ps1
-            $releases = gh api repos/dummics/vrchat-project-setup/releases | ConvertFrom-Json
-            if ($LASTEXITCODE -ne 0) { throw 'Could not inspect previous releases.' }
-            $candidates = foreach ($release in $releases) {
-              if ($release.draft) { continue }
-              try { $key = Get-ReleaseVersion $release.tag_name } catch { continue }
-              if ($key.Core -eq [version]'0.4.0' -and $release.prerelease) { continue }
-              if ((Compare-ReleaseVersion $key.Text $env:RELEASE_VERSION) -ge 0) { continue }
-              if (-not ($release.assets | Where-Object name -eq "VrcSetup-$($key.Text)-win-x64.zip")) { continue }
-              if (-not ($release.assets | Where-Object name -eq 'SHA256SUMS.txt')) { continue }
-              [pscustomobject]@{ Release=$release; Core=$key.Core; Rank=$key.Rank; Iteration=$key.Iteration }
-            }
-            $basis = ($candidates | Sort-Object Core,Rank,Iteration -Descending | Select-Object -First 1).Release
-            if ($basis) {
-              $name = "VrcSetup-$($basis.tag_name.TrimStart('v'))-win-x64.zip"
-              $asset = $basis.assets | Where-Object name -eq $name | Select-Object -First 1
-              $sums = $basis.assets | Where-Object name -eq SHA256SUMS.txt | Select-Object -First 1
-              if ($asset -and $sums) {
-                $baseArchive = Join-Path $env:RUNNER_TEMP $name
-                Invoke-WebRequest $asset.browser_download_url -OutFile $baseArchive -MaximumRetryCount 3 -RetryIntervalSec 2
-                $checksumLines = gh api "repos/dummics/vrchat-project-setup/releases/assets/$($sums.id)" -H 'Accept: application/octet-stream'
-                if ($LASTEXITCODE -ne 0) { throw 'Could not download previous release checksums.' }
-                $expected = @($checksumLines | Where-Object { $_.Trim().EndsWith('  ' + $name) } | ForEach-Object { ($_.Trim() -split '\s+')[0] })
-                if ($expected.Count -ne 1 -or (Get-FileHash $baseArchive).Hash -ne $expected[0]) { throw 'Previous archive checksum failed.' }
-              }
-            }
-          ./scripts/Publish-Windows.ps1 -Version $env:RELEASE_VERSION -OutputDirectory release
-          Receive-Job $fixtures -Wait -ErrorAction Stop
-          if ($fixtures.State -ne 'Completed') { throw 'Fixture tests did not complete.' }
-          if ($baseArchive) { "UPDATE_BASE_ARCHIVE=$baseArchive" >> $env:GITHUB_ENV }
-      - name: Verify package sources on a fresh Windows profile
-        shell: pwsh
-        run: |
-          dotnet run --project tests/VrcSetup.E2E/VrcSetup.E2E.csproj -c Release --property:Platform=x64 -- --verify-fresh-packages (Join-Path $pwd "release/VrcSetup-$env:RELEASE_ASSET_ID-win-x64") (Join-Path $env:RUNNER_TEMP 'fresh-packages')
-          if ($LASTEXITCODE -ne 0) { throw 'Fresh package verification failed.' }
-      - name: Verify VPM package restore with the candidate
-        shell: pwsh
-        run: |
-          $cli = Join-Path $pwd "release/VrcSetup-$env:RELEASE_ASSET_ID-win-x64/app/cli"
-          dotnet run --no-build --project tests/VrcSetup.E2E/VrcSetup.E2E.csproj -c Release --property:Platform=x64 -- --verify-package-repair $cli (Join-Path $env:RUNNER_TEMP 'package-repair')
-          if ($LASTEXITCODE -ne 0) { throw 'VPM package restore verification failed.' }
-      - name: Verify Creator Companion registration on hosted profile
-        shell: pwsh
-        run: |
-          $toolPath = Join-Path $env:RUNNER_TEMP 'vpm-cli'
-          dotnet tool install vrchat.vpm.cli --tool-path $toolPath
-          if ($LASTEXITCODE -ne 0) { throw 'Could not install the official VPM CLI.' }
-          $env:PATH = "$toolPath;$env:PATH"
-          dotnet run --no-build --project tests/VrcSetup.E2E/VrcSetup.E2E.csproj -c Release --property:Platform=x64 -- --verify-hosted-vcc (Join-Path $env:RUNNER_TEMP 'vcc-fixture')
-          if ($LASTEXITCODE -ne 0) { throw 'Hosted VCC registration verification failed.' }
-      - name: Native UI smoke verification
-        shell: pwsh
-        run: |
-          $exe = Join-Path $pwd "release/VrcSetup-$env:RELEASE_VERSION-win-x64/app/desktop/VrcSetup.Desktop.exe"
-          $artifacts = Join-Path $env:RUNNER_TEMP 'vrcsetup-ui'
-          $start = [Diagnostics.ProcessStartInfo]::new($exe)
-          $start.UseShellExecute = $false
-          $start.ArgumentList.Add('--smoke-test')
-          $start.ArgumentList.Add($artifacts)
-          $process = [Diagnostics.Process]::Start($start)
-          if (-not $process.WaitForExit(180000)) { throw 'Native UI verification timed out.' }
-          foreach ($name in @('failure.txt', 'unhandled.txt')) {
-            $failure = Join-Path $artifacts $name
-            if (Test-Path $failure) { Get-Content $failure -TotalCount 40 }
-          }
-          if (-not (Test-Path (Join-Path $artifacts 'ui-smoke.json'))) {
-            throw "Native UI smoke aborted (exit $($process.ExitCode)). See diagnostics above and native-ui-verification."
-          }
-          $result = Get-Content (Join-Path $artifacts 'ui-smoke.json') -Raw | ConvertFrom-Json
-          if ($process.ExitCode -ne 0 -or -not $result.Passed) { throw 'Native UI verification failed.' }
-      - name: Verify Italian import layout without Unity configured
-        shell: pwsh
-        run: |
-          $exe = Join-Path $pwd "release/VrcSetup-$env:RELEASE_VERSION-win-x64/app/desktop/VrcSetup.Desktop.exe"
-          $artifacts = Join-Path $env:RUNNER_TEMP 'vrcsetup-italian-import'
-          $start = [Diagnostics.ProcessStartInfo]::new($exe)
-          $start.UseShellExecute = $false
-          foreach ($argument in @('--smoke-localization', $artifacts, '--smoke-no-editor')) { $start.ArgumentList.Add($argument) }
-          $process = [Diagnostics.Process]::Start($start)
-          if (-not $process.WaitForExit(90000)) { $process.Kill($true); throw 'Italian import verification timed out.' }
-          $failure = Join-Path $artifacts 'failure.txt'
-          if (Test-Path $failure) { Get-Content $failure -TotalCount 40 }
-          $result = Get-Content (Join-Path $artifacts 'localization.json') -Raw | ConvertFrom-Json
-          if ($process.ExitCode -ne 0 -or -not $result.Passed -or $result.Language -ne 'it') { throw 'Italian import verification failed.' }
-      - name: Verify appearance across restart
-        shell: pwsh
-        run: |
-          $exe = Join-Path $pwd "release/VrcSetup-$env:RELEASE_VERSION-win-x64/app/desktop/VrcSetup.Desktop.exe"
-          $artifacts = Join-Path $env:RUNNER_TEMP 'vrcsetup-appearance-restart'
-          $ids = @()
-          foreach ($stage in @('save', 'verify')) {
-            $start = [Diagnostics.ProcessStartInfo]::new($exe)
-            $start.UseShellExecute = $false
-            foreach ($argument in @('--verify-appearance-restart', $artifacts, $stage)) { $start.ArgumentList.Add($argument) }
-            $process = [Diagnostics.Process]::Start($start)
-            if (-not $process.WaitForExit(90000)) { $process.Kill($true); throw "Appearance $stage timed out." }
-            $failure = Join-Path $artifacts "appearance-$stage-failure.txt"
-            if (Test-Path $failure) { Get-Content $failure -TotalCount 40 }
-            $result = Get-Content (Join-Path $artifacts "appearance-$stage.json") -Raw | ConvertFrom-Json
-            if ($process.ExitCode -ne 0 -or -not $result.Passed) { throw "Appearance $stage failed." }
-            $ids += $result.ProcessId
-          }
-          if ($ids[0] -eq $ids[1]) { throw 'Appearance verification did not use a new process.' }
-      - name: Build timing summary
+
+      - name: Build Windows packages and test fixtures
+        uses: ./.github/actions/windows-build
+
+      - name: Verify packages and Creator Companion
+        uses: ./.github/actions/windows-packages
+
+      - name: Verify WinUI, Italian layout and restart
+        uses: ./.github/actions/windows-ui
+
+      - name: Collect timings and UI diagnostics
         if: always()
-        shell: pwsh
-        run: |
-          if (Test-Path release/release-build.json) {
-            $build = Get-Content release/release-build.json -Raw | ConvertFrom-Json
-            "## Build timings (seconds)" >> $env:GITHUB_STEP_SUMMARY
-            $build.StageSeconds.psobject.Properties | ForEach-Object { "- $($_.Name): $($_.Value)" >> $env:GITHUB_STEP_SUMMARY }
-            "- Total packaging: $($build.TotalSeconds)" >> $env:GITHUB_STEP_SUMMARY
-          }
-      - name: Preserve native UI verification evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: native-ui-verification
-          path: |
-            ${{ runner.temp }}/vrcsetup-ui
-            ${{ runner.temp }}/react-vcc/react-vcc-registration.json
-            ${{ runner.temp }}/react-vcc/react-native-picker.json
-            ${{ runner.temp }}/react-vcc/picker-progress.txt
-            ${{ runner.temp }}/react-vcc/failure.txt
-            ${{ runner.temp }}/vrcsetup-react-batch/batch-packages.json
-            ${{ runner.temp }}/vrcsetup-react-batch/failure.txt
-            ${{ runner.temp }}/vrcsetup-react-cancel/package-cancellation.json
-            ${{ runner.temp }}/vrcsetup-react-cancel/failure.txt
-            ${{ runner.temp }}/vrcsetup-appearance-restart
-            ${{ runner.temp }}/vrcsetup-italian-import
-            release/release-build.json
-            ${{ runner.temp }}/fresh-packages
-            ${{ runner.temp }}/package-repair/*.json
-          if-no-files-found: ignore
-          retention-days: 7
-      - name: Verify install, repair and shortcut migration
-        shell: pwsh
-        run: |
-          ./tests/Run-InstallerTests.ps1 -Installer (Join-Path $pwd "release/Install-VrcSetup-$env:RELEASE_ASSET_ID-win-x64.exe") -TestRoot (Join-Path $env:RUNNER_TEMP 'installer-lifecycle') -ComponentsDirectory (Join-Path $pwd release)
-      - name: Verify manual completion and version warnings
-        shell: pwsh
-        run: |
-          $fixture = Join-Path $env:RUNNER_TEMP 'manual-installer'
-          New-Item -ItemType Directory -Path $fixture | Out-Null
-          New-Item -ItemType File -Path (Join-Path $fixture '.manual-installer-fixture') | Out-Null
-          $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $pwd 'release/installer-build/VrcSetupInstaller.exe'))
-          $start.UseShellExecute = $false
-          foreach ($argument in @('--verify-manual-installer', $fixture, '--source-payload', (Join-Path $pwd "release/VrcSetup-$env:RELEASE_ASSET_ID-win-x64"), '--home', (Join-Path $fixture 'home'))) { $start.ArgumentList.Add($argument) }
-          $start.Environment['VRCSETUP_SKIP_PATH_UPDATE'] = '1'
-          $start.Environment['VRCSETUP_START_MENU_ROOT'] = Join-Path $fixture 'start'
-          $start.Environment['VRCSETUP_DESKTOP_ROOT'] = Join-Path $fixture 'desktop'
-          $process = [Diagnostics.Process]::Start($start)
-          if (-not $process.WaitForExit(120000)) { throw 'Manual installer verification timed out.' }
-          if ($process.ExitCode -ne 0) { Get-Content (Join-Path $fixture 'failure.txt'); throw 'Manual installer verification failed.' }
-          if (-not (Get-Content (Join-Path $fixture 'manual-installer.json') -Raw | ConvertFrom-Json).Passed) { throw 'Missing manual installer proof.' }
-      - name: Verify single-window installation engine
-        shell: pwsh
-        run: |
-          $desktop = @{}
-          ./tests/Test-HostedSetup.ps1 -Installer (Join-Path $pwd 'release/installer-build/VrcSetupInstaller.exe') -TestRoot (Join-Path $env:RUNNER_TEMP 'hosted-setup') -Version $env:RELEASE_VERSION @desktop
-      - name: Verify unified installer update and restart
-        if: env.UPDATE_BASE_ARCHIVE != ''
-        shell: pwsh
-        run: |
-          $basis = Join-Path $env:RUNNER_TEMP 'update-base'
-          Expand-Archive -LiteralPath $env:UPDATE_BASE_ARCHIVE -DestinationPath $basis
-          $full = Join-Path $pwd "release/Install-VrcSetup-$env:RELEASE_ASSET_ID-win-x64.exe"
-          # The legacy UI fixture responds only on the ordinary feed. Exercise
-          # cross-framework setup directly, including the new app's first launch.
-          # Stable clients exclude alpha updates. Exercise the manual installer handoff.
-          ./scripts/Test-ApplicationUpdate.ps1 -DirectInstaller:($env:RELEASE_VERSION -match '-alpha\.') -BasePayload $basis -UpdateInstaller $full -OutputDirectory (Join-Path $env:RUNNER_TEMP 'update-full') -ComponentsDirectory (Join-Path $pwd release)
-      - name: Preserve upgrade evidence
+        uses: ./.github/actions/windows-evidence
+
+      - name: Verify installer, repair and upgrade
+        uses: ./.github/actions/windows-installer
+
+      - name: Collect upgrade diagnostics
         if: always() && env.UPDATE_BASE_ARCHIVE != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: installer-upgrade-verification
-          path: |
-            ${{ runner.temp }}/update-full/*.json
-            ${{ runner.temp }}/rollback-to-winui/*.json
-            ${{ runner.temp }}/rollback-to-winui/failure.txt
-          if-no-files-found: ignore
-          retention-days: 7
-      - name: Verify install from candidate archive
+        uses: ./.github/actions/windows-upgrade-evidence
+
+      - name: Verify and archive PR candidate
         if: github.event_name == 'pull_request'
-        shell: pwsh
-        env:
-          CANDIDATE_COMMIT: ${{ github.event.pull_request.head.sha }}
-          CANDIDATE_BUILD_COMMIT: ${{ github.sha }}
-        run: |
-          $archive = Join-Path $pwd "release/VrcSetup-$env:RELEASE_ASSET_ID-win-x64.zip"
-          $fixture = Join-Path $env:RUNNER_TEMP 'candidate-archive'
-          [IO.Compression.ZipFile]::ExtractToDirectory($archive, $fixture)
-          $env:VRCSETUP_SKIP_PATH_UPDATE = '1'
-          $env:VRCSETUP_START_MENU_ROOT = Join-Path $env:RUNNER_TEMP 'candidate-shortcuts'
-          $env:VRCSETUP_HOME = Join-Path $env:RUNNER_TEMP 'candidate-home'
-          $target = Join-Path $env:RUNNER_TEMP 'candidate-install'
-          & (Join-Path $fixture 'app/cli/vrcsetup.exe') install --root $target
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $target 'app/desktop/VrcSetup.Desktop.exe'))) { throw 'Candidate archive installation failed.' }
-          $installed = Get-Content -LiteralPath (Join-Path $target '.vrcsetup-install.json') -Raw | ConvertFrom-Json
-          if ($installed.Version -ne $env:RELEASE_VERSION) { throw 'Candidate installation has the wrong version.' }
-          $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
-          [IO.File]::WriteAllText((Join-Path $pwd 'release/CANDIDATE-SHA256.txt'), "$hash  $([IO.Path]::GetFileName($archive))`n")
-          @("Pull request candidate $env:RELEASE_VERSION", "Head commit: $env:CANDIDATE_COMMIT", "Build commit: $env:CANDIDATE_BUILD_COMMIT", 'Verify the SHA-256 checksum, extract the ZIP, then run Install VRC Project Setup.bat.', 'This artifact does not publish a release or provide an in-app update feed.') | Set-Content -LiteralPath (Join-Path $pwd 'release/CANDIDATE.txt') -Encoding utf8
-      - name: Preserve installable pull request candidate
-        if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v4
-        with:
-          name: vrcsetup-candidate-${{ github.event.pull_request.head.sha }}
-          path: |
-            release/VrcSetup-${{ env.RELEASE_ASSET_ID }}-win-x64.zip
-            release/CANDIDATE-SHA256.txt
-            release/CANDIDATE.txt
-          if-no-files-found: error
-          retention-days: 7
-      - name: Create release
+        uses: ./.github/actions/windows-candidate
+
+      - name: Publish GitHub release
         if: "inputs.verify_only != true && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore(release): ')))"
-        shell: pwsh
+        uses: ./.github/actions/windows-publish
         env:
           GH_TOKEN: ${{ github.token }}
           PUBLISH_RELEASE: ${{ github.event_name == 'push' || inputs.publish }}
-        run: |
-          $tag = "v$env:RELEASE_VERSION"
-          $tagInUrl = [uri]::EscapeDataString($tag)
-          . ./scripts/ReleaseVersion.ps1
-          $release = Get-ReleaseVersion $env:RELEASE_VERSION
-          $title = if ($release.Build) { "$($release.Base) · build $($release.Build)" } else { $release.Base }
-          $executables = @(Get-ChildItem release -File -Filter '*.exe')
-          if ($executables.Count -ne 1) { throw 'Publish exactly one unified Windows installer.' }
-          $assets = @("release/Install-VrcSetup-$env:RELEASE_ASSET_ID-win-x64.exe#VrcSetup-$env:RELEASE_ASSET_ID-win-x64.exe", "release/VrcSetup-$env:RELEASE_ASSET_ID-win-x64.zip#Portable ZIP (optional)", 'release/SHA256SUMS.txt')
-          $assets += 'release/components.json'
-          $assets += @(Get-ChildItem release -File -Filter '*.zip' | Where-Object Name -Match '^[a-f0-9]{64}\.zip$' | ForEach-Object FullName)
-          $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
-          $channelNote = if ($env:RELEASE_VERSION.Contains('-')) { 'This is a prerelease for testing.' } else { 'This is a stable release.' }
-          @"
-          <!-- vrcsetup-download:start -->
-          [![Download this version](https://img.shields.io/badge/Download_this_version-Windows_x64-2ea493?style=for-the-badge)](https://github.com/dummics/vrchat-project-setup/releases/download/$tagInUrl/Install-VrcSetup-$env:RELEASE_ASSET_ID-win-x64.exe)
-          <!-- vrcsetup-download:end -->
-
-          Use the button above to install or update this version. Setup preserves your settings. Choose Start/Desktop shortcuts and launch on the final page; automatic updates reopen the app without this step.
-
-          Internet is required for uncached components. The portable ZIP is optional. Hash-named ZIPs and components.json are internal installer assets: you do not need to download them manually. $channelNote
-
-          The app checks periodically while open, prepares supported updates in the background, and installs them on the next launch. Settings > Updates controls automatic updates; the footer also allows an immediate update.
-
-          Update checks now use a static feed instead of the GitHub REST API. If an older version reports an API rate limit, download and run the EXE above once; it updates the existing installation and preserves settings.
-          "@ | Set-Content -LiteralPath $notes -Encoding utf8
-          $arguments = @('release','create',$tag,'--target',$env:GITHUB_SHA,'--title',$title,'--notes-file',$notes,'--generate-notes')
-          # Upload into a draft first: clients must never discover an EXE while
-          # its component archives are still being uploaded.
-          $arguments += '--draft'
-          if ($env:RELEASE_VERSION.Contains('-')) { $arguments += '--prerelease' }
-          & gh @arguments @assets
-          if ($LASTEXITCODE -ne 0) { throw 'Release failed. Existing releases are never overwritten.' }
-          $uploaded = & gh release view $tag --json assets --jq '.assets | length'
-          if ($LASTEXITCODE -ne 0 -or [int]$uploaded -ne $assets.Count) { throw 'Draft asset verification failed; release remains unpublished.' }
-          if ($env:PUBLISH_RELEASE -eq 'true') {
-            & gh release edit $tag --draft=false
-            if ($LASTEXITCODE -ne 0) { throw 'Publishing failed; verified assets remain in the draft.' }
-            ./scripts/Sync-ReleasePresentation.ps1 -ReadmeBranch main -FeedBranch main
-          }
