@@ -51,7 +51,7 @@ public sealed class ProjectSelectionIndicator : CheckBox
     private void Sync()
     {
         syncing = true;
-        try { IsChecked = row is not null && owner?.SelectedItems.Contains(row.Content) == true; Visibility = hovered || focused || owner?.SelectedItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed; }
+        try { IsChecked = row?.IsSelected == true; Visibility = hovered || focused || owner?.SelectedItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed; }
         finally { syncing = false; }
     }
 }

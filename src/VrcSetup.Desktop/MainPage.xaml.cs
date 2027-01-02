@@ -298,6 +298,20 @@ public sealed partial class MainPage : Page, IDesktopInteraction
         if (ViewModel is null) return;
         ViewModel.SelectedProjects.Clear(); foreach (var selected in ProjectList.SelectedItems.OfType<ProjectSnapshot>()) ViewModel.SelectedProjects.Add(selected); ViewModel.NotifyProjectSelection();
         ProjectColumnHeaders.Padding = new Thickness(ViewModel.HasSelectedProjects ? 48 : 18, 0, 42, 0);
+        // A recycled container can outlive its template's Loaded subscription.
+        // Reconcile only the realized rows after the native selection settles.
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (ProjectList.ItemsPanelRoot is not { } panel) return;
+            foreach (var item in panel.Children.OfType<ListViewItem>())
+            {
+                if (item.ContentTemplateRoot is not FrameworkElement surface) continue;
+                if (surface.FindName("SelectionHost") is Border { Child: ProjectSelectionIndicator indicator } host)
+                    indicator.Attach(host);
+                projectRows.Add(surface);
+                UpdateProjectOpenIndicator(surface);
+            }
+        });
         DispatcherQueue.TryEnqueue(ConstrainForms);
     }
     private void ProjectClicked(object sender, ItemClickEventArgs args) { }
