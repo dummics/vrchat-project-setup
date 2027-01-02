@@ -220,7 +220,9 @@ public static class UiSmokeTest
         await AtomicFile.WriteJsonAsync(Path.Combine(artifacts, "information-motion.json"), informationHeights);
         Require(((FrameworkElement)page.FindName("InformationPanel")).Visibility == Visibility.Visible && ((FrameworkElement)page.FindName("InformationSurface")).ActualHeight > 100, "Information expands upward as one surface when the sidebar has room");
         await Render(page, Path.Combine(artifacts, "information-inline.png"));
-        window.AppWindow.Resize(new(720, 620)); await Task.Delay(450);
+        window.AppWindow.Resize(new(720, 620));
+        for (var frame = 0; frame < 60 && ((FrameworkElement)page.FindName("InformationPanel")).Visibility != Visibility.Collapsed; frame++)
+            await Task.Delay(32);
         Require(((FrameworkElement)page.FindName("InformationPanel")).Visibility == Visibility.Collapsed, "Short or compact sidebar collapses inline information before clipping");
         page.ToggleInformation(); await Task.Delay(100); await Render(page, Path.Combine(artifacts, "information-popup.png")); informationMenu.Hide();
         // Let native popup dismissal/focus restoration finish before simulating
@@ -1277,7 +1279,7 @@ await flow.UndoChangesCommand.ExecuteAsync(null);
                         {
                             page.UpdateLayout();
                             if (list.ContainerFromItem(viewModel.Projects[0]) is FrameworkElement first &&
-                                Descendants(first).OfType<ProjectSelectionIndicator>().Any(x => x.IsLoaded)) break;
+                                Descendants(first).OfType<ProjectSelectionIndicator>().Any(x => x.IsAttached)) break;
                             await Task.Delay(32);
                         }
                         list.SelectedItems.Add(viewModel.Projects[0]);

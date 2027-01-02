@@ -59,6 +59,16 @@ public sealed partial class MainPage
         foreach (var row in projectRows) UpdateProjectOpenIndicator(row);
     }
 
+    private void SelectionHostLoaded(object sender, RoutedEventArgs args)
+    {
+        if (sender is Border { Child: ProjectSelectionIndicator indicator } host) indicator.Attach(host);
+    }
+
+    private void SelectionHostUnloaded(object sender, RoutedEventArgs args)
+    {
+        if (sender is Border { Child: ProjectSelectionIndicator indicator }) indicator.Detach();
+    }
+
     private void ProjectOpenIndicatorLoaded(object sender, RoutedEventArgs args)
     {
         if (sender is not FrameworkElement row) return;

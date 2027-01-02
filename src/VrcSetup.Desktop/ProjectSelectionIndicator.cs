@@ -11,14 +11,18 @@ public sealed class ProjectSelectionIndicator : CheckBox
     private ListView? owner;
     private ListViewItem? row;
     private bool syncing;
+    internal bool IsAttached => row is not null && owner is not null;
     public ProjectSelectionIndicator()
     {
         MinWidth = Width = 20; MinHeight = Height = 32; Padding = new Thickness(0);
         Visibility = Visibility.Collapsed; VerticalAlignment = VerticalAlignment.Center;
-        Loaded += (_, _) =>
-        {
+        Checked += (_, _) => SetSelected(true); Unchecked += (_, _) => SetSelected(false);
+    }
+    internal void Attach(Border host)
+    {
+            Detach();
             hovered = focused = false;
-            for (DependencyObject? node = this; node is not null; node = VisualTreeHelper.GetParent(node))
+            for (DependencyObject? node = host; node is not null; node = VisualTreeHelper.GetParent(node))
             {
                 if (node is ListViewItem item) row = item;
                 if (node is ListView list) { owner = list; break; }
@@ -26,9 +30,16 @@ public sealed class ProjectSelectionIndicator : CheckBox
             if (owner is not null) owner.SelectionChanged += SelectionChanged;
             if (row is not null) { row.PointerEntered += RowEntered; row.PointerExited += RowExited; row.GotFocus += RowFocused; row.LostFocus += RowUnfocused; }
             Sync();
-        };
-        Unloaded += (_, _) => { if (owner is not null) owner.SelectionChanged -= SelectionChanged; if (row is not null) { row.PointerEntered -= RowEntered; row.PointerExited -= RowExited; row.GotFocus -= RowFocused; row.LostFocus -= RowUnfocused; } owner = null; row = null; hovered = focused = false; };
-        Checked += (_, _) => SetSelected(true); Unchecked += (_, _) => SetSelected(false);
+    }
+    internal void Detach()
+    {
+        if (owner is not null) owner.SelectionChanged -= SelectionChanged;
+        if (row is not null)
+        {
+            row.PointerEntered -= RowEntered; row.PointerExited -= RowExited;
+            row.GotFocus -= RowFocused; row.LostFocus -= RowUnfocused;
+        }
+        owner = null; row = null; hovered = focused = false;
     }
     private void SelectionChanged(object sender, SelectionChangedEventArgs args) => Sync();
     private bool hovered, focused;
@@ -40,7 +51,7 @@ public sealed class ProjectSelectionIndicator : CheckBox
     private void Sync()
     {
         syncing = true;
-        try { IsChecked = row?.IsSelected == true; Visibility = hovered || focused || owner?.SelectedItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed; }
+        try { IsChecked = row is not null && owner?.SelectedItems.Contains(row.Content) == true; Visibility = hovered || focused || owner?.SelectedItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed; }
         finally { syncing = false; }
     }
 }
