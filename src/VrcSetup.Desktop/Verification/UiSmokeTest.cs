@@ -1282,12 +1282,18 @@ await flow.UndoChangesCommand.ExecuteAsync(null);
                                 Descendants(first).OfType<ProjectSelectionIndicator>().Any(x => x.IsAttached)) break;
                             await Task.Delay(32);
                         }
-                        list.SelectedItems.Add(viewModel.Projects[0]);
+                        var selectionRow = (Microsoft.UI.Xaml.Controls.ListViewItem)list.ContainerFromIndex(0);
+                        Require(selectionRow is not null && selectionRow.IsLoaded, "First project row must be loaded before selection");
+                        selectionRow!.IsSelected = true;
                         for (var attempt = 0; attempt < 60 && !Descendants(list).OfType<ProjectSelectionIndicator>()
                             .Any(x => x.Visibility == Visibility.Visible && x.IsChecked == true); attempt++)
                             await Task.Delay(32);
-                        Require(Descendants(list).OfType<ProjectSelectionIndicator>().Any(x => x.Visibility == Visibility.Visible && x.IsChecked == true) && batch.Visibility == Visibility.Collapsed, "First selection reveals checkboxes without a one-project batch action");
-                        list.SelectedItems.Add(second); await Task.Delay(250); page.UpdateLayout();
+                        var indicators = Descendants(list).OfType<ProjectSelectionIndicator>().ToArray();
+                        Require(indicators.Any(x => x.Visibility == Visibility.Visible && x.IsChecked == true) && batch.Visibility == Visibility.Collapsed,
+                            $"First selection reveals checkboxes without a one-project batch action. Items={list.Items.Count}, selected={list.SelectedItems.Count}, row={selectionRow.IsSelected}, batch={batch.Visibility}, indicators=" +
+                            string.Join(",", indicators.Select(x => $"{x.IsAttached}/{x.Visibility}/{x.IsChecked}")));
+                        ((Microsoft.UI.Xaml.Controls.ListViewItem)list.ContainerFromItem(second)).IsSelected = true;
+                        await Task.Delay(250); page.UpdateLayout();
                         list.ScrollIntoView(second); await Task.Delay(100); page.UpdateLayout();
                         Require(list.ContainerFromItem(second) is FrameworkElement { ActualHeight: > 0 }, "Both selected projects have visible native row containers");
                         var firstRow = (FrameworkElement)list.ContainerFromItem(viewModel.Projects[0]);
