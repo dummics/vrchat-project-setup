@@ -72,8 +72,11 @@ public static class UiSmokeTest
         window.AppWindow.Resize(new Windows.Graphics.SizeInt32(1180, 800));
         Require(viewModel.ErrorMessage.Length == 0, "Startup has no hidden errors");
         Require(viewModel.CurrentPage == "Create", "The normal workspace opens on Import");
-        Require(viewModel.RunningOperations.Count == 0 && viewModel.StatusBarVisibility == Visibility.Collapsed,
-            "The idle shell has no empty operations panel");
+        Require(viewModel.RunningOperations.Count == 0 && viewModel.ApplicationStatusVisibility == Visibility.Collapsed &&
+            page.FindName("StatusBar") is FrameworkElement { Visibility: Visibility.Visible, ActualHeight: > 0 } &&
+            page.FindName("PassiveStatus") is Microsoft.UI.Xaml.Controls.TextBlock { Visibility: Visibility.Visible } idle && idle.Text.Length > 0 &&
+            page.FindName("FooterVersion") is Microsoft.UI.Xaml.Controls.TextBlock version && version.Text == viewModel.AppVersion,
+            "The idle footer shows status and installed version without an empty operations panel");
         var numericCreationPreview = new VrcSetup_Desktop.ViewModels.UiCreationPackage(new("fixture.package", "latest", true, null), "Fixture");
         numericCreationPreview.SetLatestVersion("1.2.3");
         Require(numericCreationPreview.Version == "Latest" && numericCreationPreview.AvailableVersion == "1.2.3" && numericCreationPreview.Data.Version == "latest", "Numeric package preview preserves floating version policy");

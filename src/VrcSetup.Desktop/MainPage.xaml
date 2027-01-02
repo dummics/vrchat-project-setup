@@ -489,9 +489,11 @@
         </NavigationView>
         <InfoBar Grid.Row="2" IsOpen="{Binding HasApplicationNotice}" Message="{Binding ApplicationNotice}" Severity="Success" IsClosable="False" Margin="12,4"/>
 
-        <Grid x:Name="StatusBar" Grid.Row="3" Visibility="{Binding StatusBarVisibility}" Background="{ThemeResource AppSurfaceBrush}" BorderBrush="{ThemeResource AppStrokeBrush}" BorderThickness="0,1,0,0" Padding="12,4" MinHeight="38" ColumnSpacing="8">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <Grid x:Name="StatusBar" Grid.Row="3" Background="{ThemeResource AppSurfaceBrush}" BorderBrush="{ThemeResource AppStrokeBrush}" BorderThickness="0,1,0,0" Padding="12,4" MinHeight="38" ColumnSpacing="8">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBlock x:Name="FooterVersion" Grid.Column="2" Text="{Binding AppVersion}" VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource AppSecondaryBrush}"/>
             <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <TextBlock x:Name="PassiveStatus" Grid.Column="1" Text="{Binding ApplicationStatus}" Visibility="{Binding PassiveStatusVisibility}" VerticalAlignment="Center" Margin="4,0" FontSize="12" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
                 <ProgressBar x:Name="ApplicationProgress" Width="72" Height="3" VerticalAlignment="Center" IsIndeterminate="{Binding ApplicationProgressIndeterminate}" Value="{Binding UpdateDownloadPercent}" Maximum="100" Visibility="{Binding ApplicationProgressVisibility}" AutomationProperties.Name="{local:Loc Key='Application status'}"/>
                 <Button x:Name="OperationsStatusButton" Grid.Column="1" IsEnabled="{Binding MainInteractionEnabled}" Style="{StaticResource InlineButton}" HorizontalContentAlignment="Left" Padding="4,2" MinHeight="28" Visibility="{Binding ApplicationStatusVisibility}" AutomationProperties.Name="{local:Loc Key='Operations in progress'}">
                     <StackPanel Orientation="Horizontal" Spacing="8"><TextBlock x:Name="ApplicationStatusText" Text="{Binding ApplicationStatus}" FontSize="12" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/><FontIcon Glyph="&#xE70E;" FontSize="10" VerticalAlignment="Center"/></StackPanel>

@@ -26,9 +26,9 @@ public sealed partial class MainViewModel
     public bool ApplicationProgressIndeterminate => !IsDownloadingUpdate || UpdateStatus == "Preparing update…";
     public Visibility ApplicationProgressVisibility => ApplicationWorking ? Visibility.Visible : Visibility.Collapsed;
     public Visibility ApplicationStatusVisibility => RunningOperations.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility UpdateActionVisibility => HasApplicationUpdate || IsUpdateReady || UpdateFailed ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility StatusBarVisibility => ApplicationWorking || RunningOperations.Count > 0 || UpdateActionVisibility == Visibility.Visible
-        ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility UpdateActionVisibility => !IsDownloadingUpdate && !IsInstallingUpdate && !IsCheckingUpdate &&
+        (HasApplicationUpdate || IsUpdateReady || UpdateFailed) ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility PassiveStatusVisibility => RunningOperations.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility ApplicationStopVisibility => IsBusy && !IsApplyingPackages && !IsPreparingImport ? Visibility.Visible : Visibility.Collapsed;
     public bool CanUseUpdateAction => !IsClosingApp && MainInteractionEnabled && !IsBusy && !IsCreatingProject && !IsApplyingPackages && !IsDownloadingUpdate && !IsCheckingUpdate;
     public string ApplicationStatus
@@ -56,7 +56,7 @@ public sealed partial class MainViewModel
             if (IsSearchingPackages) parts.Add(UiText.Text("Searching packages…"));
             if (MemoryWarning.Length > 0) parts.Add(UiText.Text(app.Imports.Resources?.MemoryHigh == true ? "Memory nearly full" : "CPU busy"));
             if (parts.Count == 0 && (IsBusy || IsRefreshing)) parts.Add(UiText.Text("Working…"));
-            return string.Join(" · ", parts);
+            return parts.Count == 0 ? UiText.Text("Ready") : string.Join(" · ", parts);
         }
     }
     private void InitializeApplicationStatus()
@@ -73,7 +73,7 @@ public sealed partial class MainViewModel
     {
         RefreshRunningOperations();
         OnPropertyChanged(nameof(ApplicationStatus)); OnPropertyChanged(nameof(ApplicationStatusVisibility));
-        OnPropertyChanged(nameof(UpdateActionVisibility)); OnPropertyChanged(nameof(StatusBarVisibility));
+        OnPropertyChanged(nameof(UpdateActionVisibility)); OnPropertyChanged(nameof(PassiveStatusVisibility));
         OnPropertyChanged(nameof(ApplicationWorking)); OnPropertyChanged(nameof(ApplicationProgressVisibility));
         OnPropertyChanged(nameof(ApplicationProgressIndeterminate)); OnPropertyChanged(nameof(ApplicationStopVisibility));
         OnPropertyChanged(nameof(CanUseUpdateAction));
