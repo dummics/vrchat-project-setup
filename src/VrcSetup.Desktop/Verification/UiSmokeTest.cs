@@ -1269,8 +1269,22 @@ await flow.UndoChangesCommand.ExecuteAsync(null);
                         var batch = (Microsoft.UI.Xaml.Controls.Button)page.FindName("ManageSelectionAction");
                         Require(batch.Visibility == Visibility.Collapsed && Descendants(list).OfType<ProjectSelectionIndicator>().All(x => x.Visibility == Visibility.Collapsed), "Batch action and checkboxes stay out of the way before selection");
                         var second = viewModel.Projects[0] with { Name = "Second fixture [PC]", Path = Path.Combine(artifacts, "selection-only") };
-                        viewModel.Projects.Add(second); list.SelectedItems.Add(viewModel.Projects[0]);
-                        Require(Descendants(list).OfType<ProjectSelectionIndicator>().Any(x => x.Visibility == Visibility.Visible) && batch.Visibility == Visibility.Collapsed, "First selection reveals checkboxes without a one-project batch action");
+                        viewModel.Projects.Add(second);
+                        // WinUI can recycle the first container while inserting the second row.
+                        // Exercise selection only once the visible checkboxes have subscribed.
+                        list.ScrollIntoView(viewModel.Projects[0]);
+                        for (var attempt = 0; attempt < 60; attempt++)
+                        {
+                            page.UpdateLayout();
+                            if (list.ContainerFromItem(viewModel.Projects[0]) is FrameworkElement first &&
+                                Descendants(first).OfType<ProjectSelectionIndicator>().Any(x => x.IsLoaded)) break;
+                            await Task.Delay(32);
+                        }
+                        list.SelectedItems.Add(viewModel.Projects[0]);
+                        for (var attempt = 0; attempt < 60 && !Descendants(list).OfType<ProjectSelectionIndicator>()
+                            .Any(x => x.Visibility == Visibility.Visible && x.IsChecked == true); attempt++)
+                            await Task.Delay(32);
+                        Require(Descendants(list).OfType<ProjectSelectionIndicator>().Any(x => x.Visibility == Visibility.Visible && x.IsChecked == true) && batch.Visibility == Visibility.Collapsed, "First selection reveals checkboxes without a one-project batch action");
                         list.SelectedItems.Add(second); await Task.Delay(250); page.UpdateLayout();
                         list.ScrollIntoView(second); await Task.Delay(100); page.UpdateLayout();
                         Require(list.ContainerFromItem(second) is FrameworkElement { ActualHeight: > 0 }, "Both selected projects have visible native row containers");
